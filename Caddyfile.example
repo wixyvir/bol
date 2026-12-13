@@ -1,0 +1,6 @@
+# TLS reverse proxy in front of the container. Caddy fetches certificates automatically
+# and proxies WebSocket upgrades without extra configuration.
+bol.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}

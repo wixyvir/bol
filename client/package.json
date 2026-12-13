@@ -1,0 +1,25 @@
+{
+  "name": "bol-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "gen:protocol": "cd .. && uv run --project server python tools/export_schema.py && cd client && json2ts -i src/protocol/schema.json -o src/protocol/types.ts --unreachableDefinitions --no-additionalProperties --bannerComment \"/* Generated from the server's Pydantic models by npm run gen:protocol. Do not edit. */\""
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "json-schema-to-typescript": "^16.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

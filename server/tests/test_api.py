@@ -1,0 +1,111 @@
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
+
+
+def _create_room(client: TestClient) -> str:
+    resp = client.post("/api/rooms")
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["path"] == f"/r/{body['room_id']}"
+    return body["room_id"]
+
+
+def _next(ws: WebSocketTestSession, type_: str) -> dict[str, Any]:
+    """Read messages until one of the given type arrives (snapshots stream continuously)."""
+    for _ in range(200):
+        msg = ws.receive_json()
+        if msg["type"] == type_:
+            return msg
+    raise AssertionError(f"no {type_} message received")
+
+
+def test_healthz(client: TestClient) -> None:
+    assert client.get("/healthz").json()["status"] == "ok"
+
+
+def test_room_lookup(client: TestClient) -> None:
+    room_id = _create_room(client)
+    assert client.get(f"/api/rooms/{room_id}").json() == {
+        "room_id": room_id,
+        "humans": 0,
+        "max_humans": 2,
+        "round_state": "lobby",
+    }
+    assert client.get("/api/rooms/nope0").status_code == 404
+
+
+def test_scene_files_are_served(client: TestClient) -> None:
+    assert client.get("/scene.glb").content[:4] == b"glTF"
+    assert client.get("/scene.json").json()["version"] == 1
+
+
+def test_two_players_see_each_other_move(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with (
+        client.websocket_connect(f"/ws/rooms/{room_id}") as ana,
+        client.websocket_connect(f"/ws/rooms/{room_id}") as ben,
+    ):
+        ana.send_json({"type": "join", "name": "Ana"})
+        ana_id = _next(ana, "welcome")["player_id"]
+        ben.send_json({"type": "join", "name": "Ben"})
+        welcome = _next(ben, "welcome")
+        assert [p["name"] for p in welcome["players"]] == ["Ana", "Ben"]
+        assert _next(ana, "player_joined")["player"]["name"] == "Ben"
+
+        spawn = _next(ana, "snapshot")["entities"][0]["position"]
+        target = [spawn[0] + 0.2, spawn[1], spawn[2]]
+        ana.send_json({"type": "move", "position": target, "rotation": 1.25, "seq": 1})
+
+        for _ in range(100):
+            snap = _next(ben, "snapshot")
+            ana_state = next(e for e in snap["entities"] if e["id"] == ana_id)
+            if ana_state["rotation"] == 1.25:
+                assert ana_state["position"] == pytest.approx(target)
+                break
+        else:
+            raise AssertionError("Ben never saw Ana move")
+
+    assert client.get(f"/api/rooms/{room_id}").json()["humans"] == 0
+
+
+def test_unknown_room_is_rejected(client: TestClient) -> None:
+    with client.websocket_connect("/ws/rooms/doesnotexist") as ws:
+        assert ws.receive_json()["code"] == "room_not_found"
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 4404
+
+
+def test_first_message_must_be_join(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+        ws.send_json({"type": "move", "position": [0, 0, 0], "rotation": 0, "seq": 0})
+        assert ws.receive_json()["code"] == "not_joined"
+
+
+def test_bad_message_after_join_keeps_connection(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+        ws.send_json({"type": "join", "name": "Ana"})
+        _next(ws, "welcome")
+        ws.send_text('{"type":"move"}')
+        assert _next(ws, "error")["code"] == "bad_message"
+        assert _next(ws, "snapshot")
+
+
+def test_full_room_is_rejected(client: TestClient) -> None:
+    room_id = _create_room(client)  # max_humans=2 in the test settings
+    with (
+        client.websocket_connect(f"/ws/rooms/{room_id}") as a,
+        client.websocket_connect(f"/ws/rooms/{room_id}") as b,
+        client.websocket_connect(f"/ws/rooms/{room_id}") as c,
+    ):
+        for i, ws in enumerate((a, b)):
+            ws.send_json({"type": "join", "name": f"p{i}"})
+            _next(ws, "welcome")
+        c.send_json({"type": "join", "name": "late"})
+        assert _next(c, "error")["code"] == "room_full"
