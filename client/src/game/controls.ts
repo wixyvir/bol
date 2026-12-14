@@ -1,0 +1,62 @@
+/**
+ * Keyboard and mouse input for a third-person camera.
+ *
+ * WASD / arrows move relative to where the camera looks. Click the canvas to capture the mouse
+ * (pointer lock) and look around; Esc releases it. The wheel zooms.
+ */
+export class Controls {
+  yaw = Math.PI; // camera starts behind the avatar, looking towards +Z
+  pitch = 0.35;
+  distance = 7;
+  private readonly keys = new Set<string>();
+
+  constructor(canvas: HTMLElement) {
+    window.addEventListener("keydown", (e) => {
+      if (isTyping(e)) return;
+      this.keys.add(e.code);
+    });
+    window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+    window.addEventListener("blur", () => this.keys.clear());
+    canvas.addEventListener("click", () => void canvas.requestPointerLock());
+    document.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement !== canvas) return;
+      this.yaw -= e.movementX * 0.0025;
+      this.pitch = clamp(this.pitch + e.movementY * 0.0025, -0.2, 1.2);
+    });
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        this.distance = clamp(this.distance + e.deltaY * 0.01, 3, 15);
+      },
+      { passive: false },
+    );
+  }
+
+  /** Unit movement vector on the XZ plane in world space, or [0, 0] when idle. */
+  moveDirection(): [number, number] {
+    const f = Number(this.down("KeyW", "ArrowUp")) - Number(this.down("KeyS", "ArrowDown"));
+    const r = Number(this.down("KeyD", "ArrowRight")) - Number(this.down("KeyA", "ArrowLeft"));
+    if (f === 0 && r === 0) return [0, 0];
+    // The camera sits at (sin yaw, cos yaw) from the avatar, so it looks the opposite way.
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    const x = fx * f - fz * r;
+    const z = fz * f + fx * r;
+    const len = Math.hypot(x, z);
+    return [x / len, z / len];
+  }
+
+  private down(...codes: string[]): boolean {
+    return codes.some((c) => this.keys.has(c));
+  }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function isTyping(e: KeyboardEvent): boolean {
+  const t = e.target;
+  return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+}

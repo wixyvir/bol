@@ -1,0 +1,63 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+
+/** Renderer, camera, lights and the static scene loaded from the GLB. */
+export class World {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+  readonly renderer: THREE.WebGLRenderer;
+  private readonly labels = new CSS2DRenderer();
+
+  constructor(private readonly container: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    container.append(this.renderer.domElement);
+
+    this.labels.domElement.className = "labels";
+    container.append(this.labels.domElement);
+
+    const sky = new THREE.Color(0xa9d3f0);
+    this.scene.background = sky;
+    this.scene.fog = new THREE.Fog(sky, 30, 90);
+
+    this.scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a7040, 1.6));
+    const sun = new THREE.DirectionalLight(0xfff2d6, 2.2);
+    sun.position.set(15, 30, 10);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25 });
+    this.scene.add(sun);
+
+    this.resize();
+    window.addEventListener("resize", () => this.resize());
+  }
+
+  async loadScene(url: string): Promise<void> {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    gltf.scene.traverse((node) => {
+      // Markers are gameplay data, not visuals. obj_* nodes stay visible: they become
+      // live entities driven by the server in milestone 2.
+      if (node.name.startsWith("place_") || node.name.startsWith("spawn_")) node.visible = false;
+      if (node instanceof THREE.Mesh) {
+        node.castShadow = !node.name.startsWith("walk_");
+        node.receiveShadow = true;
+      }
+    });
+    this.scene.add(gltf.scene);
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+    this.labels.render(this.scene, this.camera);
+  }
+
+  private resize(): void {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+  }
+}

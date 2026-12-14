@@ -1,0 +1,50 @@
+"""HTTP API: room creation and lookup, health check."""
+
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel
+
+from bol.game.ids import is_valid_room_id
+from bol.game.manager import RoomManager, TooManyRoomsError
+from bol.game.state import RoundState
+
+router = APIRouter()
+
+
+class RoomCreated(BaseModel):
+    room_id: str
+    path: str
+
+
+class RoomStatus(BaseModel):
+    room_id: str
+    humans: int
+    max_humans: int
+    round_state: RoundState
+
+
+def _rooms(request: Request) -> RoomManager:
+    return request.app.state.rooms
+
+
+@router.get("/healthz")
+async def healthz(request: Request) -> dict[str, int | str]:
+    return {"status": "ok", "rooms": len(_rooms(request))}
+
+
+@router.post("/api/rooms", status_code=status.HTTP_201_CREATED)
+async def create_room(request: Request) -> RoomCreated:
+    try:
+        room = _rooms(request).create()
+    except TooManyRoomsError as e:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "server is at capacity") from e
+    return RoomCreated(room_id=room.id, path=f"/r/{room.id}")
+
+
+@router.get("/api/rooms/{room_id}")
+async def get_room(request: Request, room_id: str) -> RoomStatus:
+    room = _rooms(request).get(room_id) if is_valid_room_id(room_id) else None
+    if room is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "room not found")
+    return RoomStatus(
+        room_id=room.id, humans=len(room), max_humans=room.max_humans, round_state=room.state
+    )
