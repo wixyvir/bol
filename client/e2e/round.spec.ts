@@ -1,0 +1,68 @@
+import { expect, test } from "@playwright/test";
+import { Player } from "./helpers";
+
+test("two players play a full round: chat, goals, podium, play again", async ({ browser, request }, testInfo) => {
+  test.setTimeout(180_000);
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const ana = await Player.join(browser, path, "Ana");
+  const ben = await Player.join(browser, path, "Ben");
+
+  // Only the host can start.
+  await expect(ben.page.locator(".card.round")).toContainText("Waiting for the host");
+  await ana.page.getByRole("button", { name: "Start the round" }).click();
+  for (const { page } of [ana, ben]) {
+    await expect(page.locator(".timer")).toHaveText(/^(10:00|9:5\d)$/);
+    await expect(page.locator(".goal")).toContainText("Your secret goal: find");
+  }
+  expect(await ana.page.locator(".goal").innerText()).not.toBe(await ben.page.locator(".goal").innerText());
+
+  // Proximity chat: Enter, type (game keys included), Enter. Ben is next to Ana at the start.
+  await ana.page.keyboard.press("Enter");
+  await ana.page.keyboard.type("hey Ben, <b>feet</b> first");
+  await ana.page.keyboard.press("Enter");
+  await expect(ben.page.locator(".chat-log")).toContainText("Ana hey Ben, <b>feet</b> first");
+  await expect(ben.page.locator(".bubble:visible")).toHaveText("hey Ben, <b>feet</b> first");
+  await ben.page.screenshot({ path: testInfo.outputPath("playing.png") });
+
+  await ana.completeGoal();
+  await expect(ana.page.locator(".goal")).toContainText("Found:");
+  await expect(ben.page.locator(".toasts")).toContainText("Ana finished 1st!");
+
+  // Ana walks far away: Ben must not hear her any more.
+  await ana.walkTo([-11, -3], 1);
+  await ana.page.keyboard.press("Enter");
+  await ana.page.keyboard.type("found mine");
+  await ana.page.keyboard.press("Enter");
+  await expect(ana.page.locator(".chat-log")).toContainText("found mine");
+
+  await ben.completeGoal();
+  expect(ben.messages.filter((m) => m.type === "chat")).toHaveLength(1);
+  for (const { page } of [ana, ben]) {
+    const podium = page.getByRole("dialog", { name: "Podium" });
+    await expect(podium).toContainText("Everyone found their goal.");
+    await expect(podium.locator(".winners li")).toHaveText([/^1stAnafound /, /^2ndBenfound /]);
+  }
+  await ana.page.screenshot({ path: testInfo.outputPath("podium.png") });
+
+  await ana.page.getByRole("dialog").getByRole("button", { name: "Play again" }).click();
+  await expect(ben.page.getByRole("dialog")).toHaveCount(0);
+  await expect(ben.page.locator(".goal")).toContainText("Your secret goal: find");
+});
+
+test("objects are picked up, seen in someone else's hands, and handed over", async ({ browser, request }) => {
+  test.setTimeout(120_000);
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const ana = await Player.join(browser, path, "Ana");
+  const ben = await Player.join(browser, path, "Ben");
+  await ana.walkTo([11, 11], 1.2);
+  await expect(ana.page.locator(".prompt")).toHaveText("E: pick up a red leather book");
+  await ana.page.keyboard.press("KeyE");
+  await expect(ana.page.locator(".prompt")).toContainText("F: drop a red leather book");
+  await ben.walkTo(ana.position(), 1.2);
+  await expect(ana.page.locator(".prompt")).toContainText("E: give a red leather book to Ben");
+  await ana.page.keyboard.press("KeyE");
+  await expect(ben.page.locator(".toasts")).toContainText("Ana gave you a red leather book.");
+  await expect(ben.page.locator(".prompt")).toContainText("F: drop a red leather book");
+  await ben.page.keyboard.press("KeyF");
+  await expect(ben.page.locator(".prompt")).not.toContainText("F: drop");
+});

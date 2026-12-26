@@ -1,4 +1,7 @@
-"""Round state machine states (only ``LOBBY`` is reachable in the walking skeleton)."""
+"""Round state machine states: ``LOBBY`` → ``PLAYING`` → ``ENDED`` → ``PLAYING`` (play again).
+
+``GENERATING`` sits between ``LOBBY`` and ``PLAYING`` once bots need personalities (milestone 4).
+"""
 
 from enum import StrEnum
 

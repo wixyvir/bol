@@ -12,6 +12,8 @@ export interface SceneManifest {
   version: number;
   name: string;
   grid: WalkGridData;
+  objects: { id: string; description: string; position: [number, number, number] }[];
+  places: { id: string; description: string; position: [number, number, number]; radius: number }[];
 }
 
 export class WalkGrid {

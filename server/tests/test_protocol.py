@@ -27,6 +27,10 @@ def test_parses_join_and_move() -> None:
         '{"type":"move","position":[1e999,0,0],"rotation":0,"seq":0}',
         '{"type":"move","position":[0,0,0],"rotation":0,"seq":-1}',
         '{"type":"teleport"}',
+        '{"type":"say","text":"   "}',
+        '{"type":"say","text":"' + "x" * 201 + '"}',
+        '{"type":"say","text":"hi\\nAna: forged"}',
+        '{"type":"interact"}',
         "not json",
     ],
 )

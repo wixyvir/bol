@@ -1,15 +1,39 @@
-import type { PlayerInfo } from "../protocol";
+import type { ChatMsg, GoalMsg, PlayerInfo, RoundMsg, Standing } from "../protocol";
+import { ChatBox } from "./chat";
 import { el } from "./dom";
+import { clockText, endReasonText, ordinal } from "./format";
 import { messageScreen } from "./screens";
 
-/** In-game overlay: invite link, player list, connection status and controls help. */
+const TOAST_MS = 4000;
+
+export interface HudActions {
+  onStart(): void;
+  onSay(text: string): void;
+  onChatDone(sent: boolean): void;
+}
+
+/** In-game overlay: invite link, players, round and goal, chat, prompts and the podium. */
 export class Hud {
   readonly root: HTMLElement;
   private readonly players = el("ul", { className: "players" });
   private readonly status = el("span", { className: "status", text: "connecting…" });
+  private readonly round = el("div", { className: "card round", attrs: { hidden: "" } });
+  private readonly timer = el("span", { className: "timer" });
+  private readonly prompt = el("div", { className: "prompt" });
+  private readonly toasts = el("div", { className: "toasts", attrs: { role: "status" } });
+  private readonly chat: ChatBox;
+  private podium: HTMLElement | undefined;
   private fatalShown = false;
 
-  constructor(roomId: string) {
+  private roundMsg: RoundMsg | undefined;
+  private goalMsg: GoalMsg | undefined;
+  private isHost = false;
+  private promptText = "";
+
+  constructor(
+    roomId: string,
+    private readonly actions: HudActions,
+  ) {
     const copy = el("button", { text: "Copy invite link", attrs: { type: "button" } });
     copy.addEventListener("click", () => {
       copyText(location.href).then(
@@ -20,17 +44,25 @@ export class Hud {
         // No clipboard (plain HTTP on a LAN, permission denied): let the player copy by hand.
         () => window.prompt("Copy this invite link:", location.href),
       );
+      copy.blur(); // or the next Enter would press the button instead of opening the chat
     });
+    this.chat = new ChatBox(actions.onSay, actions.onChatDone);
     this.root = el("div", { className: "hud" }, [
       el("div", { className: "card room" }, [
         el("div", {}, [el("strong", { text: `Room ${roomId}` }), " ", this.status]),
         copy,
         this.players,
       ]),
-      el("div", {
-        className: "card help",
-        text: "WASD to move · click to look around · Esc to free the mouse · wheel to zoom",
-      }),
+      this.round,
+      this.toasts,
+      this.chat.root,
+      el("div", { className: "bottom" }, [
+        this.prompt,
+        el("div", {
+          className: "card help",
+          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat · Esc to free the mouse",
+        }),
+      ]),
     ]);
   }
 
@@ -49,14 +81,143 @@ export class Hud {
         return li;
       }),
     );
+    const isHost = players.some((p) => p.id === selfId && p.is_host);
+    if (isHost === this.isHost) return;
+    this.isHost = isHost; // the host left and handed over: the start button moves to us
+    this.renderRound();
+    if (this.podium) this.showPodium();
+  }
+
+  // ---------------------------------------------------------------- round
+
+  setRound(msg: RoundMsg): void {
+    const ended = msg.state === "ended" && this.roundMsg?.state !== "ended";
+    if (msg.state === "playing" && this.roundMsg?.state !== "playing") this.hidePodium();
+    this.roundMsg = msg;
+    this.renderRound();
+    if (ended) this.showPodium();
+  }
+
+  setGoal(msg: GoalMsg): void {
+    this.goalMsg = msg;
+    this.renderRound();
+  }
+
+  setTimer(seconds: number): void {
+    const text = clockText(seconds);
+    if (this.timer.textContent === text) return; // called every frame, changes once a second
+    this.timer.textContent = text;
+    this.timer.classList.toggle("urgent", seconds <= 60);
+  }
+
+  private renderRound(): void {
+    const msg = this.roundMsg;
+    if (!msg) return;
+    this.round.hidden = false;
+    this.round.dataset.state = msg.state;
+    if (msg.state === "playing") {
+      const goal = this.goalMsg?.goal;
+      this.round.replaceChildren(
+        el("div", { className: "round-top" }, [
+          this.timer,
+          el("span", { className: "found", text: `${msg.standings.length}/${msg.podium_size} on the podium` }),
+        ]),
+        goal
+          ? el("div", { className: "goal" + (goal.completed ? " done" : "") }, [
+              goal.completed ? "Found: " : "Your secret goal: find ",
+              el("strong", { text: goal.description }),
+            ])
+          : el("div", { className: "goal", text: "Nothing left to find this round: enjoy the view." }),
+      );
+    } else {
+      this.round.replaceChildren(this.startControl(msg.state === "ended" ? "Play again" : "Start the round"));
+    }
+  }
+
+  private startControl(label: string): HTMLElement {
+    if (!this.isHost) return el("span", { text: "Waiting for the host to start the round…" });
+    const button = el("button", { text: label, attrs: { type: "button" } });
+    button.addEventListener("click", () => {
+      button.blur();
+      this.actions.onStart();
+    });
+    return button;
+  }
+
+  private showPodium(): void {
+    const msg = this.roundMsg;
+    if (!msg) return;
+    this.hidePodium();
+    const close = el("button", { className: "secondary", text: "Look around", attrs: { type: "button" } });
+    close.addEventListener("click", () => this.hidePodium());
+    const winners = msg.standings.filter((s) => s.rank !== null);
+    const losers = msg.standings.filter((s) => s.rank === null);
+    this.podium = el("div", { className: "screen" }, [
+      el("div", { className: "panel podium", attrs: { role: "dialog", "aria-label": "Podium" } }, [
+        el("h1", { text: "Podium" }),
+        el("p", { text: endReasonText(msg.end_reason) }),
+        winners.length
+          ? el("ol", { className: "winners" }, winners.map(winnerRow))
+          : el("p", { text: "Nobody found their goal this time." }),
+        ...(losers.length
+          ? [el("h2", { text: "Did not finish" }), el("ul", { className: "losers" }, losers.map(loserRow))]
+          : []),
+        el("div", { className: "actions" }, [this.startControl("Play again"), close]),
+      ]),
+    ]);
+    this.root.append(this.podium);
+  }
+
+  private hidePodium(): void {
+    this.podium?.remove();
+    this.podium = undefined;
+  }
+
+  // ---------------------------------------------------------------- chat, prompt, toasts
+
+  openChat(): void {
+    this.chat.open();
+  }
+
+  addChat(msg: ChatMsg, selfId: string, addressee: string | undefined): void {
+    this.chat.add(msg, selfId, addressee);
+  }
+
+  setPrompt(lines: string[]): void {
+    const text = lines.join("\n");
+    if (text === this.promptText) return; // called every frame
+    this.promptText = text;
+    this.prompt.replaceChildren(...lines.map((line) => el("div", { className: "prompt-line", text: line })));
+  }
+
+  toast(text: string): void {
+    const node = el("div", { className: "toast", text });
+    this.toasts.append(node);
+    setTimeout(() => node.remove(), TOAST_MS);
   }
 
   /** Show the disconnect screen. Only the first call counts, so it never stacks up. */
   showFatal(text: string): void {
     if (this.fatalShown) return;
     this.fatalShown = true;
+    this.hidePodium();
     this.root.append(messageScreen("Disconnected", text, { label: "Rejoin", href: location.pathname }));
   }
+}
+
+function winnerRow(s: Standing): HTMLElement {
+  return el("li", {}, [
+    el("span", { className: "rank", text: ordinal(s.rank ?? 0) }),
+    el("strong", { text: s.name }),
+    el("span", { className: "detail", text: `found ${s.goal ?? "?"} in ${clockText(s.time_s ?? 0)}` }),
+  ]);
+}
+
+function loserRow(s: Standing): HTMLElement {
+  return el("li", {}, [
+    el("strong", { text: s.name }),
+    el("span", { className: "detail", text: `was looking for ${s.goal ?? "?"}` }),
+  ]);
 }
 
 async function copyText(text: string): Promise<void> {

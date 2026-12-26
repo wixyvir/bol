@@ -1,7 +1,6 @@
 import "./style.css";
 import { Game } from "./game/game";
 import { NavigationGuard, parseRoute } from "./router";
-import { Hud } from "./ui/hud";
 import { joinScreen, landingScreen, messageScreen } from "./ui/screens";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -43,12 +42,12 @@ async function enterRoom(roomId: string, token: number): Promise<void> {
   show(
     joinScreen(roomId, (name) => {
       if (!nav.isCurrent(token)) return;
-      const hud = new Hud(roomId);
       const stage = document.createElement("div");
       stage.className = "stage";
-      app.replaceChildren(stage, hud.root);
-      game = new Game(stage, hud);
-      game.start(roomId, name).catch((e: unknown) => {
+      app.replaceChildren(stage);
+      game = new Game(stage, roomId);
+      app.append(game.hud.root);
+      game.start(name).catch((e: unknown) => {
         if (!nav.isCurrent(token)) return;
         leaveGame();
         showError(e);

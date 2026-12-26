@@ -1,8 +1,18 @@
+export type Action = "interact" | "drop" | "chat";
+
+// Physical keys (``code``), so movement works on AZERTY; E and F sit in the same place on both.
+const ACTIONS: Record<string, Action> = {
+  KeyE: "interact",
+  KeyF: "drop",
+  Enter: "chat",
+  NumpadEnter: "chat",
+};
+
 /**
  * Keyboard and mouse input for a third-person camera.
  *
  * WASD / arrows move relative to where the camera looks. Click the canvas to capture the mouse
- * (pointer lock) and look around; Esc releases it. The wheel zooms.
+ * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F and Enter are actions.
  */
 export class Controls {
   yaw = Math.PI; // camera starts behind the avatar, looking towards +Z
@@ -11,19 +21,28 @@ export class Controls {
   private readonly keys = new Set<string>();
   private readonly abort = new AbortController();
 
-  constructor(canvas: HTMLElement) {
+  constructor(
+    private readonly canvas: HTMLElement,
+    onAction: (action: Action) => void,
+  ) {
     const signal = this.abort.signal;
     window.addEventListener(
       "keydown",
       (e) => {
         if (isTyping(e)) return;
         this.keys.add(e.code);
+        const action = ACTIONS[e.code];
+        if (!action || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        // Enter on a focused button presses that button, nothing else.
+        if (action === "chat" && e.target instanceof HTMLButtonElement) return;
+        e.preventDefault(); // or the key that opens the chat would also type into it
+        onAction(action);
       },
       { signal },
     );
     window.addEventListener("keyup", (e) => this.keys.delete(e.code), { signal });
     window.addEventListener("blur", () => this.keys.clear(), { signal });
-    canvas.addEventListener("click", () => void canvas.requestPointerLock(), { signal });
+    canvas.addEventListener("click", () => this.captureMouse(), { signal });
     document.addEventListener(
       "mousemove",
       (e) => {
@@ -47,7 +66,20 @@ export class Controls {
   dispose(): void {
     this.abort.abort();
     this.keys.clear();
-    if (document.pointerLockElement) void document.exitPointerLock();
+    this.releaseMouse();
+  }
+
+  captureMouse(): void {
+    // Browsers refuse for a moment after Esc; the player just clicks again. Older ones return
+    // undefined instead of a promise.
+    void Promise.resolve(this.canvas.requestPointerLock()).catch(() => {});
+  }
+
+  /** Let go of the mouse. Returns whether it was captured. */
+  releaseMouse(): boolean {
+    if (document.pointerLockElement !== this.canvas) return false;
+    document.exitPointerLock();
+    return true;
   }
 
   /** Unit movement vector on the XZ plane in world space, or [0, 0] when idle. */

@@ -7,7 +7,7 @@ import time
 
 from bol.config import Settings
 from bol.game.ids import new_id
-from bol.game.room import Clock, MovementRules, Room
+from bol.game.room import Clock, GameRules, MovementRules, Room
 from bol.world.scene import SceneManifest
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,12 @@ class RoomManager:
                 max_speed=self._settings.max_speed,
                 tolerance=self._settings.speed_tolerance,
                 burst_s=self._settings.move_burst_s,
+            ),
+            game=GameRules(
+                round_duration_s=self._settings.round_duration_s,
+                podium_size=self._settings.podium_size,
+                interact_range=self._settings.interact_range,
+                chat_radius=self._settings.chat_radius,
             ),
             max_humans=self._settings.max_humans,
             tick_hz=self._settings.tick_hz,

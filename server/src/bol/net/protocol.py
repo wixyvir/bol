@@ -19,9 +19,11 @@ from pydantic import (
     field_validator,
 )
 
+from bol.game.goals import GoalKind
+from bol.game.round import EndReason
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 
 class _Message(BaseModel):
@@ -40,18 +42,24 @@ Vec3 = Annotated[
 ]
 
 
-def _printable_name(v: str) -> str:
-    # Control characters (newlines, ESC...) and line separators would let a name forge log
-    # lines or break the UI. Format characters stay allowed: emoji sequences need them.
+def _printable(v: str) -> str:
+    # Control characters (newlines, ESC...) and line separators would let names and chat forge
+    # log lines or break the UI. Format characters stay allowed: emoji sequences need them.
     if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in v):
-        raise ValueError("name must not contain control characters")
+        raise ValueError("text must not contain control characters")
     return v
 
 
 DisplayName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^<>]+$"),
-    AfterValidator(_printable_name),
+    AfterValidator(_printable),
+]
+
+ChatText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(_printable),
 ]
 
 
@@ -89,8 +97,38 @@ class MoveMsg(_Message):
         return v
 
 
-ClientMessage = Annotated[JoinMsg | MoveMsg, Field(discriminator="type")]
-client_message_adapter: TypeAdapter[JoinMsg | MoveMsg] = TypeAdapter(ClientMessage)
+class StartMsg(_Message):
+    """The host starts a round, from the lobby or again after the podium."""
+
+    type: Literal["start"] = "start"
+
+
+class InteractMsg(_Message):
+    """Use the one interact action on an object, player or place in range."""
+
+    type: Literal["interact"] = "interact"
+    target_id: str = Field(max_length=100)
+
+
+class DropMsg(_Message):
+    """Put down the carried object."""
+
+    type: Literal["drop"] = "drop"
+
+
+class SayMsg(_Message):
+    """Proximity chat: only players within ``chat_radius`` receive it."""
+
+    type: Literal["say"] = "say"
+    text: ChatText
+    to: str | None = Field(
+        default=None, max_length=100, description="Player this is addressed to; others still hear"
+    )
+
+
+AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg
+ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
+client_message_adapter: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
 
 
 # --------------------------------------------------------------------------- server -> client
@@ -109,6 +147,12 @@ class EntityState(_Message):
     rotation: float
 
 
+class ObjectState(_Message):
+    id: str
+    position: Vec3
+    held_by: str | None = Field(description="Id of the player carrying it")
+
+
 class WelcomeMsg(_Message):
     """Sent once after a successful ``join``."""
 
@@ -117,6 +161,8 @@ class WelcomeMsg(_Message):
     room_id: str
     player_id: str
     tick_hz: int
+    interact_range: float = Field(description="Reach for objects and players, in metres")
+    chat_radius: float = Field(description="How far a chat message carries, in metres")
     round_state: RoundState
     spawn: EntityState
     players: list[PlayerInfo]
@@ -134,25 +180,101 @@ class PlayerLeftMsg(_Message):
 
 
 class SnapshotMsg(_Message):
-    """Authoritative poses of every entity, broadcast every tick."""
+    """Authoritative poses of every player and object, broadcast every tick."""
 
     type: Literal["snapshot"] = "snapshot"
     tick: int
     server_time: float = Field(description="Server clock in seconds, for client interpolation")
     entities: list[EntityState]
+    objects: list[ObjectState]
 
 
 class CorrectionMsg(_Message):
-    """The server rejected a ``move``; the client must snap back to this pose."""
+    """The client must snap to this pose: its ``move`` was rejected, or a round starts."""
 
     type: Literal["correction"] = "correction"
     seq: int
     position: Vec3
     rotation: float
-    reason: Literal["too_fast", "not_walkable"]
+    reason: Literal["too_fast", "not_walkable", "respawn"]
 
 
-ErrorCode = Literal["room_not_found", "room_full", "bad_message", "not_joined", "already_joined"]
+class Standing(_Message):
+    player_id: str
+    name: str
+    rank: int | None = Field(description="1 is the winner; null for players who lost")
+    time_s: float | None = Field(description="Seconds from round start to completion")
+    goal: str | None = Field(description="What they had to find; null until the round ends")
+
+
+class RoundMsg(_Message):
+    """Round state, sent on joining and on every change."""
+
+    type: Literal["round"] = "round"
+    state: RoundState
+    remaining_s: float | None = Field(description="Time left when sent; null unless playing")
+    podium_size: int
+    standings: list[Standing] = Field(
+        description="Finishers in order; once ended, followed by everyone who lost"
+    )
+    end_reason: EndReason | None
+
+
+class GoalInfo(_Message):
+    kind: GoalKind
+    description: str
+    completed: bool
+
+
+class GoalMsg(_Message):
+    """Your own secret goal. Never sent to anyone else."""
+
+    type: Literal["goal"] = "goal"
+    goal: GoalInfo | None = Field(description="Null when no target was left: you only watch")
+    reason: Literal["assigned", "target_left", "completed"]
+
+
+InteractionOutcome = Literal[
+    "goal_completed",
+    "picked_up",
+    "gave",
+    "received",
+    "nothing",
+    "out_of_range",
+    "already_held",
+    "hands_full",
+    "unknown_target",
+]
+
+
+class InteractionMsg(_Message):
+    """What an ``interact`` did, told to the player who did it (or who received an object)."""
+
+    type: Literal["interaction"] = "interaction"
+    target_id: str = Field(description="The interact target; for ``received``, the giver")
+    outcome: InteractionOutcome
+    object_id: str | None = Field(description="The object that changed hands, if any")
+
+
+class ChatMsg(_Message):
+    type: Literal["chat"] = "chat"
+    speaker_id: str
+    speaker_name: str
+    text: str
+    to: str | None
+
+
+ErrorCode = Literal[
+    "room_not_found",
+    "room_full",
+    "bad_message",
+    "not_joined",
+    "already_joined",
+    "not_host",
+    "round_running",
+    "no_goals",
+    "rate_limited",
+]
 
 
 class ErrorMsg(_Message):
@@ -162,6 +284,15 @@ class ErrorMsg(_Message):
 
 
 ServerMessage = Annotated[
-    WelcomeMsg | PlayerJoinedMsg | PlayerLeftMsg | SnapshotMsg | CorrectionMsg | ErrorMsg,
+    WelcomeMsg
+    | PlayerJoinedMsg
+    | PlayerLeftMsg
+    | SnapshotMsg
+    | CorrectionMsg
+    | RoundMsg
+    | GoalMsg
+    | InteractionMsg
+    | ChatMsg
+    | ErrorMsg,
     Field(discriminator="type"),
 ]

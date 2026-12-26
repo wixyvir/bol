@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     move_burst_s: float = 0.25
     """Movement credit a player can bank, in seconds at the tolerated speed (jitter budget)."""
 
+    round_duration_s: float = Field(default=600.0, gt=0)
+    podium_size: int = Field(default=3, ge=1)
+    """The round ends once this many humans have completed their goal."""
+    interact_range: float = Field(default=2.0, gt=0)
+    """Reach for objects and players, in metres. Places use their own radius from the scene."""
+    chat_radius: float = Field(default=10.0, gt=0)
+    """How far a chat message carries, in metres."""
+
     empty_room_ttl_s: float = 120.0
     """How long an empty room survives, so a page refresh or a late friend can still join."""
     max_rooms: int = 200

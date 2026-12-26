@@ -77,6 +77,32 @@ def test_two_players_see_each_other_move(client: TestClient) -> None:
     assert client.get(f"/api/rooms/{room_id}").json()["humans"] == 0
 
 
+def test_round_over_the_wire(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with (
+        client.websocket_connect(f"/ws/rooms/{room_id}") as ana,
+        client.websocket_connect(f"/ws/rooms/{room_id}") as ben,
+    ):
+        ana.send_json({"type": "join", "name": "Ana"})
+        assert _next(ana, "round")["state"] == "lobby"
+        ben.send_json({"type": "join", "name": "Ben"})
+        _next(ben, "welcome")
+        ben.send_json({"type": "start"})
+        assert _next(ben, "error")["code"] == "not_host"
+
+        ana.send_json({"type": "start"})
+        for ws in (ana, ben):
+            assert _next(ws, "goal")["goal"]["completed"] is False
+        assert client.get(f"/api/rooms/{room_id}").json()["round_state"] == "playing"
+
+        ben.send_json({"type": "say", "text": "found anything?"})
+        assert _next(ana, "chat")["text"] == "found anything?"
+        ana.send_json({"type": "interact", "target_id": "obj_nope"})
+        assert _next(ana, "interaction")["outcome"] == "unknown_target"
+        ana.send_json({"type": "drop"})
+        assert _next(ana, "snapshot")["objects"]
+
+
 def test_unknown_room_is_rejected(client: TestClient) -> None:
     with client.websocket_connect("/ws/rooms/doesnotexist") as ws:
         assert ws.receive_json()["code"] == "room_not_found"
