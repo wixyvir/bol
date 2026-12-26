@@ -18,10 +18,46 @@ export class WalkGrid {
   constructor(private readonly data: WalkGridData) {}
 
   isWalkable(x: number, z: number): boolean {
-    const { origin, cell_size, width, height, rows } = this.data;
-    const i = Math.floor((x - origin[0]) / cell_size);
-    const j = Math.floor((z - origin[1]) / cell_size);
-    return i >= 0 && i < width && j >= 0 && j < height && rows[j]?.[i] === "#";
+    return this.cellWalkable(...this.cellOf(x, z));
+  }
+
+  /**
+   * True when every cell the segment crosses is walkable. Mirrors the server's
+   * ``WalkGrid.segment_walkable`` (grid DDA, corners need both side cells free), so the client
+   * never predicts a move the server will refuse.
+   */
+  segmentWalkable(x0: number, z0: number, x1: number, z1: number): boolean {
+    let [i, j] = this.cellOf(x0, z0);
+    const [iEnd, jEnd] = this.cellOf(x1, z1);
+    if (!this.cellWalkable(i, j)) return false;
+    const { origin, cell_size: cs } = this.data;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const stepI = dx > 0 ? 1 : -1;
+    const stepJ = dz > 0 ? 1 : -1;
+    let tMaxX = dx ? (origin[0] + (i + (dx > 0 ? 1 : 0)) * cs - x0) / dx : Infinity;
+    let tMaxZ = dz ? (origin[1] + (j + (dz > 0 ? 1 : 0)) * cs - z0) / dz : Infinity;
+    const tDx = dx ? cs / Math.abs(dx) : Infinity;
+    const tDz = dz ? cs / Math.abs(dz) : Infinity;
+
+    for (let n = Math.abs(iEnd - i) + Math.abs(jEnd - j); n > 0; n--) {
+      if (i === iEnd && j === jEnd) break;
+      if (Math.abs(tMaxX - tMaxZ) <= 1e-9 * Math.max(1, Math.abs(tMaxX))) {
+        if (!(this.cellWalkable(i + stepI, j) && this.cellWalkable(i, j + stepJ))) return false;
+        i += stepI;
+        j += stepJ;
+        tMaxX += tDx;
+        tMaxZ += tDz;
+      } else if (tMaxX < tMaxZ) {
+        i += stepI;
+        tMaxX += tDx;
+      } else {
+        j += stepJ;
+        tMaxZ += tDz;
+      }
+      if (!this.cellWalkable(i, j)) return false;
+    }
+    return true;
   }
 
   /**
@@ -29,9 +65,19 @@ export class WalkGrid {
    * try each axis on its own so players glide along obstacles instead of sticking to them.
    */
   slide(x: number, z: number, dx: number, dz: number): [number, number] {
-    if (this.isWalkable(x + dx, z + dz)) return [x + dx, z + dz];
-    if (dx !== 0 && this.isWalkable(x + dx, z)) return [x + dx, z];
-    if (dz !== 0 && this.isWalkable(x, z + dz)) return [x, z + dz];
+    if (this.segmentWalkable(x, z, x + dx, z + dz)) return [x + dx, z + dz];
+    if (dx !== 0 && this.segmentWalkable(x, z, x + dx, z)) return [x + dx, z];
+    if (dz !== 0 && this.segmentWalkable(x, z, x, z + dz)) return [x, z + dz];
     return [x, z];
+  }
+
+  private cellOf(x: number, z: number): [number, number] {
+    const { origin, cell_size } = this.data;
+    return [Math.floor((x - origin[0]) / cell_size), Math.floor((z - origin[1]) / cell_size)];
+  }
+
+  private cellWalkable(i: number, j: number): boolean {
+    const { width, height, rows } = this.data;
+    return i >= 0 && i < width && j >= 0 && j < height && rows[j]?.[i] === "#";
   }
 }

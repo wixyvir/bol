@@ -58,7 +58,7 @@ def room(clock: FakeClock) -> Room:
     return Room(
         id="testroom",
         scene=tiny_scene(),
-        rules=MovementRules(max_speed=5.0, tolerance=1.0, min_dt=0.05),
+        rules=MovementRules(max_speed=5.0, tolerance=1.0, burst_s=1.0),
         max_humans=3,
         tick_hz=20,
         clock=clock,

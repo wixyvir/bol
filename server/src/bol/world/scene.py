@@ -53,8 +53,48 @@ class WalkGrid(_Model):
         )
 
     def is_walkable(self, x: float, z: float) -> bool:
-        i, j = self.cell_of(x, z)
+        return self._cell_walkable(*self.cell_of(x, z))
+
+    def _cell_walkable(self, i: int, j: int) -> bool:
         return 0 <= i < self.width and 0 <= j < self.height and self.rows[j][i] == "#"
+
+    def segment_walkable(self, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """True when every cell the straight segment crosses is walkable.
+
+        Walks the grid with a DDA (Amanatides & Woo). When the segment passes exactly through
+        a cell corner, both side cells must be walkable, so nobody squeezes between two
+        diagonal obstacles.
+        """
+        i, j = self.cell_of(x0, z0)
+        i_end, j_end = self.cell_of(x1, z1)
+        if not self._cell_walkable(i, j):
+            return False
+        dx, dz = x1 - x0, z1 - z0
+        step_i, step_j = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
+        cs, (ox, oz) = self.cell_size, self.origin
+        t_max_x = ((ox + (i + (dx > 0)) * cs) - x0) / dx if dx else math.inf
+        t_max_z = ((oz + (j + (dz > 0)) * cs) - z0) / dz if dz else math.inf
+        t_dx = cs / abs(dx) if dx else math.inf
+        t_dz = cs / abs(dz) if dz else math.inf
+
+        for _ in range(abs(i_end - i) + abs(j_end - j)):
+            if (i, j) == (i_end, j_end):
+                break
+            if math.isclose(t_max_x, t_max_z):
+                if not (self._cell_walkable(i + step_i, j) and self._cell_walkable(i, j + step_j)):
+                    return False
+                i, j = i + step_i, j + step_j
+                t_max_x += t_dx
+                t_max_z += t_dz
+            elif t_max_x < t_max_z:
+                i += step_i
+                t_max_x += t_dx
+            else:
+                j += step_j
+                t_max_z += t_dz
+            if not self._cell_walkable(i, j):
+                return False
+        return True
 
 
 class SceneManifest(_Model):

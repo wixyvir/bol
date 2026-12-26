@@ -21,5 +21,6 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    include: ["test/**/*.test.ts"], // e2e/ is run by Playwright, not Vitest
   },
 });

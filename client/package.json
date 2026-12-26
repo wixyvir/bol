@@ -9,12 +9,14 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "gen:protocol": "cd .. && uv run --project server python tools/export_schema.py && cd client && json2ts -i src/protocol/schema.json -o src/protocol/types.ts --unreachableDefinitions --no-additionalProperties --bannerComment \"/* Generated from the server's Pydantic models by npm run gen:protocol. Do not edit. */\""
+    "gen:protocol": "cd .. && uv run --project server python tools/export_schema.py && cd client && json2ts -i src/protocol/schema.json -o src/protocol/types.ts --unreachableDefinitions --no-additionalProperties --bannerComment \"/* Generated from the server's Pydantic models by npm run gen:protocol. Do not edit. */\"",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "json-schema-to-typescript": "^16.0.0",

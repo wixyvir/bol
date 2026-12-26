@@ -6,9 +6,18 @@ the TypeScript types used by the client, so the two sides cannot drift apart.
 """
 
 import math
+import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    field_validator,
+)
 
 from bol.game.state import RoundState
 
@@ -17,16 +26,32 @@ PROTOCOL_VERSION = 1
 
 class _Message(BaseModel):
     # Defaults count as required in the exported schema: the server always sends every field.
+    # strict: no type coercion, so "1.5" is not a number (JSON integers still fit float fields).
     model_config = ConfigDict(
-        extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
+        extra="forbid",
+        frozen=True,
+        strict=True,
+        json_schema_serialization_defaults_required=True,
     )
 
 
 Vec3 = Annotated[
     tuple[float, float, float], Field(description="World position [x, y, z] in metres")
 ]
+
+
+def _printable_name(v: str) -> str:
+    # Control characters (newlines, ESC...) and line separators would let a name forge log
+    # lines or break the UI. Format characters stay allowed: emoji sequences need them.
+    if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in v):
+        raise ValueError("name must not contain control characters")
+    return v
+
+
 DisplayName = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^<>]+$")
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^<>]+$"),
+    AfterValidator(_printable_name),
 ]
 
 

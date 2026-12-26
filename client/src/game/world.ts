@@ -8,6 +8,7 @@ export class World {
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
   readonly renderer: THREE.WebGLRenderer;
   private readonly labels = new CSS2DRenderer();
+  private readonly abort = new AbortController();
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -31,7 +32,22 @@ export class World {
     this.scene.add(sun);
 
     this.resize();
-    window.addEventListener("resize", () => this.resize());
+    window.addEventListener("resize", () => this.resize(), { signal: this.abort.signal });
+  }
+
+  /** Stop rendering and free GPU resources; the world cannot be used afterwards. */
+  dispose(): void {
+    this.abort.abort();
+    this.renderer.setAnimationLoop(null);
+    this.scene.traverse((node) => {
+      if (node instanceof THREE.Mesh) {
+        node.geometry.dispose();
+        for (const m of [node.material].flat() as THREE.Material[]) m.dispose();
+      }
+    });
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+    this.labels.domElement.remove();
   }
 
   async loadScene(url: string): Promise<void> {

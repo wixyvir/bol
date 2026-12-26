@@ -69,6 +69,7 @@ uv run pytest
 
 cd ../client
 npm run typecheck && npm test && npm run build
+npm run e2e   # two players in headless Chromium against the built client
 ```
 
 CI runs all of the above on every pull request.
@@ -110,8 +111,9 @@ uv run --project server --group tools python tools/build_scene.py
 - The browser opens `WS /ws/rooms/{id}` and sends `join`; the server answers `welcome`
   (your id, spawn point, players) and tells the others `player_joined`.
 - Each client moves its own avatar locally for instant feel and sends `move` at 20 Hz.
-  The server checks every move against a max speed and the walkable grid, and sends a
-  `correction` when a move is rejected.
+  The server checks every move against a movement budget (max speed, with a small bounded
+  allowance for network jitter) and against every walkable-grid cell the move crosses, and
+  sends a `correction` when a move is rejected.
 - Each room ticks at 20 Hz and broadcasts a `snapshot` of every player; clients draw others
   about 100 ms in the past and interpolate between snapshots for smooth motion.
 - Empty rooms survive 2 minutes (so a refresh keeps the room), then are closed.

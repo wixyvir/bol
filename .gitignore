@@ -19,3 +19,7 @@ client/dist/
 .idea/
 .vscode/
 .DS_Store
+
+# Playwright
+client/test-results/
+client/playwright-report/

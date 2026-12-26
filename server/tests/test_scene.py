@@ -45,3 +45,24 @@ def test_ids_must_be_unique() -> None:
     scene = tiny_scene()
     with pytest.raises(ValidationError, match="unique"):
         SceneManifest(name="bad", grid=scene.grid, spawns=[scene.spawns[0], scene.spawns[0]])
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "ok"),
+    [
+        ((0.5, 0.5), (5.5, 0.5), True),  # along a free row
+        ((5.5, 6.5), (8.5, 6.5), False),  # through the hole
+        ((5.5, 5.5), (8.5, 8.5), False),  # diagonal through the hole
+        ((5.5, 6.5), (5.9, 6.5), True),  # stays on a walkable cell
+        ((8.5, 5.5), (5.5, 5.5), True),  # row just above the hole
+        ((5.5, 8.5), (5.5, 8.5), True),  # zero-length move
+    ],
+)
+def test_segment_walkable(start: tuple[float, float], end: tuple[float, float], ok: bool) -> None:
+    assert tiny_scene().grid.segment_walkable(*start, *end) is ok
+
+
+def test_segment_cannot_squeeze_between_diagonal_cells() -> None:
+    # Two blocked cells touching at a corner: the exact diagonal through that corner is refused.
+    grid = WalkGrid(origin=(0, 0), cell_size=1, width=2, height=2, rows=["#.", ".#"])
+    assert not grid.segment_walkable(0.5, 0.5, 1.5, 1.5)

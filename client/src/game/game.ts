@@ -26,6 +26,7 @@ export class Game {
   private readonly remotes = new Map<string, Remote>();
   private conn: Connection | undefined;
   private grid: WalkGrid | undefined;
+  private disposed = false;
 
   private selfId = "";
   private self: Avatar | undefined;
@@ -51,12 +52,25 @@ export class Game {
       fetchJson<SceneManifest>("/scene.json"),
       this.world.loadScene("/scene.glb"),
     ]);
+    if (this.disposed) return; // the player navigated away while the scene was loading
     this.grid = new WalkGrid(manifest.grid);
     this.conn = new Connection(roomId, name, {
       onMessage: (msg) => this.onMessage(msg),
       onClose: (info) => this.onClose(info),
     });
     this.world.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** Leave the room and release everything: socket, render loop, listeners, GPU memory. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.conn?.close();
+    for (const r of this.remotes.values()) r.avatar.dispose();
+    this.remotes.clear();
+    this.self?.dispose();
+    this.controls.dispose();
+    this.world.dispose();
   }
 
   // ---------------------------------------------------------------- network
@@ -79,13 +93,16 @@ export class Game {
         this.onSnapshot(msg);
         break;
       case "correction":
+        // A correction for an older move is stale: a newer move is already in flight and the
+        // server answers it with its own correction if it is rejected too.
+        if (msg.seq !== this.seq) break;
         this.pos = msg.position;
         this.rot = msg.rotation;
         console.debug(`move ${msg.seq} corrected: ${msg.reason}`);
         break;
       case "error":
         console.warn(`server error: ${msg.code}: ${msg.message}`);
-        if (msg.code === "room_full" || msg.code === "room_not_found") this.hud.showFatal(msg.message);
+        // Fatal errors are followed by a close with a matching code; onClose shows the screen.
         break;
     }
   }
@@ -112,6 +129,7 @@ export class Game {
   }
 
   private onClose(info: CloseInfo): void {
+    if (this.disposed) return;
     this.world.renderer.setAnimationLoop(null);
     if (document.pointerLockElement) void document.exitPointerLock();
     this.hud.setStatus("disconnected");

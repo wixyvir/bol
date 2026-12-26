@@ -1,9 +1,14 @@
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
+
+from bol.config import Settings
+from bol.game.manager import RoomManager
+from bol.main import create_app
 
 
 def _create_room(client: TestClient) -> str:
@@ -109,3 +114,45 @@ def test_full_room_is_rejected(client: TestClient) -> None:
             _next(ws, "welcome")
         c.send_json({"type": "join", "name": "late"})
         assert _next(c, "error")["code"] == "room_full"
+
+
+def _closed_with(ws: WebSocketTestSession) -> int:
+    with pytest.raises(WebSocketDisconnect) as exc:
+        for _ in range(200):
+            ws.receive_json()
+    return exc.value.code
+
+
+def test_join_timeout_closes_the_connection(settings: Settings) -> None:
+    with TestClient(create_app(settings.model_copy(update={"join_timeout_s": 0.2}))) as client:
+        room_id = _create_room(client)
+        with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+            assert ws.receive_json()["code"] == "not_joined"
+            assert _closed_with(ws) == 4400
+        assert client.get(f"/api/rooms/{room_id}").json()["humans"] == 0
+
+
+def test_oversized_frame_is_measured_in_bytes(client: TestClient) -> None:
+    """1,500 characters of 3-byte UTF-8 is 4,500 bytes, over the 4,096 byte limit (MS01)."""
+    room_id = _create_room(client)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+        ws.send_text('{"type":"join","name":"' + "€" * 1500 + '"}')
+        assert ws.receive_json()["code"] == "bad_message"
+        assert _closed_with(ws) == 4400
+    assert client.get(f"/api/rooms/{room_id}").json()["humans"] == 0
+
+
+def test_room_closed_while_waiting_for_join(client: TestClient) -> None:
+    """A join must not land in a room the janitor removed meanwhile (MK01)."""
+    room_id = _create_room(client)
+    rooms = cast(RoomManager, cast(FastAPI, client.app).state.rooms)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+        assert client.portal is not None
+        client.portal.call(rooms.close, room_id)
+        ws.send_json({"type": "join", "name": "Ana"})
+        assert _next(ws, "error")["code"] == "room_not_found"
+        assert _closed_with(ws) == 4404
+
+
+def test_room_ids_are_long_enough_to_resist_guessing(client: TestClient) -> None:
+    assert len(_create_room(client)) == 10

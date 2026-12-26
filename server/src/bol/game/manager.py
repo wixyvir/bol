@@ -13,6 +13,12 @@ from bol.world.scene import SceneManifest
 log = logging.getLogger(__name__)
 
 
+# The room link is the only thing needed to join, so its id must not be guessable: 10 symbols
+# from a 31-letter alphabet is ~50 bits. With max_rooms live rooms, finding one by brute force
+# at 1,000 requests/s takes about a century, while links stay short enough to read aloud.
+ROOM_ID_LENGTH = 10
+
+
 class TooManyRoomsError(Exception):
     pass
 
@@ -28,16 +34,16 @@ class RoomManager:
     def create(self) -> Room:
         if len(self._rooms) >= self._settings.max_rooms:
             raise TooManyRoomsError
-        room_id = new_id(6)
+        room_id = new_id(ROOM_ID_LENGTH)
         while room_id in self._rooms:
-            room_id = new_id(6)
+            room_id = new_id(ROOM_ID_LENGTH)
         room = Room(
             id=room_id,
             scene=self._scene,
             rules=MovementRules(
                 max_speed=self._settings.max_speed,
                 tolerance=self._settings.speed_tolerance,
-                min_dt=1.0 / self._settings.tick_hz,
+                burst_s=self._settings.move_burst_s,
             ),
             max_humans=self._settings.max_humans,
             tick_hz=self._settings.tick_hz,
@@ -64,9 +70,13 @@ class RoomManager:
             if r.empty_since is not None and now - r.empty_since > ttl
         ]
         for room in stale:
-            del self._rooms[room.id]
-            await room.stop()
+            await self.close(room.id)
             log.info("room %s closed after being empty for %.0fs", room.id, ttl)
+
+    async def close(self, room_id: str) -> None:
+        room = self._rooms.pop(room_id, None)
+        if room is not None:
+            await room.stop()
 
     async def _janitor_loop(self, interval: float) -> None:
         while True:

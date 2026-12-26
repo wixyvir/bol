@@ -9,28 +9,45 @@ export class Controls {
   pitch = 0.35;
   distance = 7;
   private readonly keys = new Set<string>();
+  private readonly abort = new AbortController();
 
   constructor(canvas: HTMLElement) {
-    window.addEventListener("keydown", (e) => {
-      if (isTyping(e)) return;
-      this.keys.add(e.code);
-    });
-    window.addEventListener("keyup", (e) => this.keys.delete(e.code));
-    window.addEventListener("blur", () => this.keys.clear());
-    canvas.addEventListener("click", () => void canvas.requestPointerLock());
-    document.addEventListener("mousemove", (e) => {
-      if (document.pointerLockElement !== canvas) return;
-      this.yaw -= e.movementX * 0.0025;
-      this.pitch = clamp(this.pitch + e.movementY * 0.0025, -0.2, 1.2);
-    });
+    const signal = this.abort.signal;
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (isTyping(e)) return;
+        this.keys.add(e.code);
+      },
+      { signal },
+    );
+    window.addEventListener("keyup", (e) => this.keys.delete(e.code), { signal });
+    window.addEventListener("blur", () => this.keys.clear(), { signal });
+    canvas.addEventListener("click", () => void canvas.requestPointerLock(), { signal });
+    document.addEventListener(
+      "mousemove",
+      (e) => {
+        if (document.pointerLockElement !== canvas) return;
+        this.yaw -= e.movementX * 0.0025;
+        this.pitch = clamp(this.pitch + e.movementY * 0.0025, -0.2, 1.2);
+      },
+      { signal },
+    );
     canvas.addEventListener(
       "wheel",
       (e) => {
         e.preventDefault();
         this.distance = clamp(this.distance + e.deltaY * 0.01, 3, 15);
       },
-      { passive: false },
+      { passive: false, signal },
     );
+  }
+
+  /** Remove every listener this instance added. */
+  dispose(): void {
+    this.abort.abort();
+    this.keys.clear();
+    if (document.pointerLockElement) void document.exitPointerLock();
   }
 
   /** Unit movement vector on the XZ plane in world space, or [0, 0] when idle. */

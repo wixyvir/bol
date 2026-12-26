@@ -28,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         rooms = RoomManager(settings, scene)
         app.state.rooms = rooms
+        app.state.settings = settings
         rooms.start()
         log.info("BOL %s ready, scene %r", __version__, scene.name)
         yield
@@ -76,7 +77,13 @@ def run() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
+    uvicorn.run(
+        create_app(settings),
+        host=settings.host,
+        port=settings.port,
+        log_config=None,
+        ws_max_size=settings.max_message_bytes,  # refuse oversized frames before buffering
+    )
 
 
 if __name__ == "__main__":

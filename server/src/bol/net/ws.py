@@ -7,7 +7,8 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from bol.config import get_settings
+from bol.config import Settings
+from bol.game.manager import RoomManager
 from bol.game.room import Player, Room, RoomFullError
 from bol.net.connection import WebSocketOutbox
 from bol.net.protocol import ErrorCode, ErrorMsg, JoinMsg, MoveMsg, client_message_adapter
@@ -15,8 +16,6 @@ from bol.net.protocol import ErrorCode, ErrorMsg, JoinMsg, MoveMsg, client_messa
 log = logging.getLogger(__name__)
 
 router = APIRouter()
-
-JOIN_TIMEOUT_S = 15.0
 
 # Application close codes (4000-4999 are reserved for applications by RFC 6455).
 CLOSE_ROOM_NOT_FOUND = 4404
@@ -36,7 +35,9 @@ async def _receive_message(ws: WebSocket, max_bytes: int) -> JoinMsg | MoveMsg:
     if event["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(event.get("code", 1000))
     text = event.get("text")
-    if text is None or len(text) > max_bytes:
+    # Uvicorn already refuses frames over ws_max_size before buffering them (see main.run);
+    # this re-checks in UTF-8 bytes, not characters, for other servers and the test client.
+    if text is None or len(text.encode()) > max_bytes:
         raise _Reject("bad_message", "expected a JSON text frame", CLOSE_PROTOCOL_ERROR)
     try:
         return client_message_adapter.validate_json(text)
@@ -46,11 +47,12 @@ async def _receive_message(ws: WebSocket, max_bytes: int) -> JoinMsg | MoveMsg:
 
 @router.websocket("/ws/rooms/{room_id}")
 async def room_socket(ws: WebSocket, room_id: str) -> None:
-    settings = get_settings()
+    settings: Settings = ws.app.state.settings
+    rooms: RoomManager = ws.app.state.rooms
     await ws.accept()
     outbox = WebSocketOutbox(ws)
     outbox.start()
-    room: Room | None = ws.app.state.rooms.get(room_id)
+    room: Room | None = rooms.get(room_id)
     player: Player | None = None
     try:
         if room is None:
@@ -58,12 +60,16 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
 
         try:
             first = await asyncio.wait_for(
-                _receive_message(ws, settings.max_message_bytes), JOIN_TIMEOUT_S
+                _receive_message(ws, settings.max_message_bytes), settings.join_timeout_s
             )
         except TimeoutError as e:
             raise _Reject("not_joined", "join timed out", CLOSE_PROTOCOL_ERROR) from e
         if not isinstance(first, JoinMsg):
             raise _Reject("not_joined", "the first message must be 'join'", CLOSE_PROTOCOL_ERROR)
+        if rooms.get(room_id) is not room:
+            # The room was closed while we waited for `join`. No await between this check
+            # and room.join(), so it cannot be closed in between.
+            raise _Reject("room_not_found", "this room does not exist", CLOSE_ROOM_NOT_FOUND)
         try:
             player = room.join(first.name, outbox)
         except RoomFullError as e:

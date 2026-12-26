@@ -28,11 +28,16 @@ class Settings(BaseSettings):
     """Max player speed in metres per second, used to validate client position updates."""
     speed_tolerance: float = 1.5
     """Multiplier on ``max_speed`` that absorbs network jitter before a move is rejected."""
+    move_burst_s: float = 0.25
+    """Movement credit a player can bank, in seconds at the tolerated speed (jitter budget)."""
 
     empty_room_ttl_s: float = 120.0
     """How long an empty room survives, so a page refresh or a late friend can still join."""
     max_rooms: int = 200
     max_message_bytes: int = 4096
+    """Largest WebSocket frame accepted, in bytes (also enforced by Uvicorn before buffering)."""
+    join_timeout_s: float = 15.0
+    """How long a new connection may wait before sending ``join``."""
 
 
 @lru_cache

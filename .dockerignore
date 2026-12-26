@@ -5,4 +5,7 @@
 **/.ruff_cache
 client/dist
 .git
-.env
+# Secrets: local env files anywhere in the tree must never reach an image layer.
+**/.env
+**/.env.*
+!**/.env.example

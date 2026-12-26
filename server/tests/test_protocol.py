@@ -33,3 +33,30 @@ def test_parses_join_and_move() -> None:
 def test_rejects_bad_messages(raw: str) -> None:
     with pytest.raises(ValidationError):
         client_message_adapter.validate_json(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"type":"move","position":["1","0","2"],"rotation":0,"seq":0}',
+        '{"type":"move","position":[1,0,2],"rotation":"0.5","seq":0}',
+        '{"type":"move","position":[1,0,2],"rotation":0,"seq":1.5}',
+        '{"type":"move","position":[1,0,2],"rotation":0,"seq":true}',
+        '{"type":"join","name":"alice\\nERROR fake"}',
+        '{"type":"join","name":"bob\\u001b[31m"}',
+        '{"type":"join","name":"eve\\u2028x"}',
+    ],
+)
+def test_strict_validation(raw: str) -> None:
+    """No type coercion and no control characters in names (review MC03, MS03)."""
+    with pytest.raises(ValidationError):
+        client_message_adapter.validate_json(raw)
+
+
+def test_integers_are_valid_floats_and_emoji_names_pass() -> None:
+    move = client_message_adapter.validate_json(
+        '{"type":"move","position":[1,0,2],"rotation":0,"seq":0}'
+    )
+    assert isinstance(move, MoveMsg)
+    join = client_message_adapter.validate_json('{"type":"join","name":"Zoé 👩‍🚀"}')
+    assert isinstance(join, JoinMsg)
