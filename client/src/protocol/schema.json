@@ -1,0 +1,418 @@
+{
+  "$defs": {
+    "CorrectionMsg": {
+      "additionalProperties": false,
+      "description": "The server rejected a ``move``; the client must snap back to this pose.",
+      "properties": {
+        "type": {
+          "const": "correction",
+          "default": "correction",
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "position": {
+          "description": "World position [x, y, z] in metres",
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array",
+          "items": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "additionalItems": false
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "reason": {
+          "enum": [
+            "too_fast",
+            "not_walkable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "seq",
+        "position",
+        "rotation",
+        "reason"
+      ],
+      "title": "CorrectionMsg",
+      "type": "object"
+    },
+    "EntityState": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "position": {
+          "description": "World position [x, y, z] in metres",
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array",
+          "items": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "additionalItems": false
+        },
+        "rotation": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "rotation"
+      ],
+      "title": "EntityState",
+      "type": "object"
+    },
+    "ErrorMsg": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "error",
+          "default": "error",
+          "type": "string"
+        },
+        "code": {
+          "enum": [
+            "room_not_found",
+            "room_full",
+            "bad_message",
+            "not_joined",
+            "already_joined"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "code",
+        "message"
+      ],
+      "title": "ErrorMsg",
+      "type": "object"
+    },
+    "JoinMsg": {
+      "additionalProperties": false,
+      "description": "First message on a new connection.",
+      "properties": {
+        "type": {
+          "const": "join",
+          "default": "join",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^[^<>]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "name"
+      ],
+      "title": "JoinMsg",
+      "type": "object"
+    },
+    "MoveMsg": {
+      "additionalProperties": false,
+      "description": "The client's own avatar pose, sent at up to ``tick_hz``.",
+      "properties": {
+        "type": {
+          "const": "move",
+          "default": "move",
+          "type": "string"
+        },
+        "position": {
+          "description": "World position [x, y, z] in metres",
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array",
+          "items": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "additionalItems": false
+        },
+        "rotation": {
+          "description": "Yaw in radians",
+          "type": "number"
+        },
+        "seq": {
+          "description": "Monotonic counter, echoed back in corrections",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "position",
+        "rotation",
+        "seq"
+      ],
+      "title": "MoveMsg",
+      "type": "object"
+    },
+    "PlayerInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "human",
+            "bot"
+          ],
+          "type": "string"
+        },
+        "is_host": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "is_host"
+      ],
+      "title": "PlayerInfo",
+      "type": "object"
+    },
+    "PlayerJoinedMsg": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "player_joined",
+          "default": "player_joined",
+          "type": "string"
+        },
+        "player": {
+          "$ref": "#/$defs/PlayerInfo"
+        }
+      },
+      "required": [
+        "type",
+        "player"
+      ],
+      "title": "PlayerJoinedMsg",
+      "type": "object"
+    },
+    "PlayerLeftMsg": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "player_left",
+          "default": "player_left",
+          "type": "string"
+        },
+        "player_id": {
+          "type": "string"
+        },
+        "new_host_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "player_id",
+        "new_host_id"
+      ],
+      "title": "PlayerLeftMsg",
+      "type": "object"
+    },
+    "RoundState": {
+      "enum": [
+        "lobby",
+        "generating",
+        "playing",
+        "ended"
+      ],
+      "title": "RoundState",
+      "type": "string"
+    },
+    "SnapshotMsg": {
+      "additionalProperties": false,
+      "description": "Authoritative poses of every entity, broadcast every tick.",
+      "properties": {
+        "type": {
+          "const": "snapshot",
+          "default": "snapshot",
+          "type": "string"
+        },
+        "tick": {
+          "type": "integer"
+        },
+        "server_time": {
+          "description": "Server clock in seconds, for client interpolation",
+          "type": "number"
+        },
+        "entities": {
+          "items": {
+            "$ref": "#/$defs/EntityState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "tick",
+        "server_time",
+        "entities"
+      ],
+      "title": "SnapshotMsg",
+      "type": "object"
+    },
+    "WelcomeMsg": {
+      "additionalProperties": false,
+      "description": "Sent once after a successful ``join``.",
+      "properties": {
+        "type": {
+          "const": "welcome",
+          "default": "welcome",
+          "type": "string"
+        },
+        "protocol_version": {
+          "default": 1,
+          "type": "integer"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "player_id": {
+          "type": "string"
+        },
+        "tick_hz": {
+          "type": "integer"
+        },
+        "round_state": {
+          "$ref": "#/$defs/RoundState"
+        },
+        "spawn": {
+          "$ref": "#/$defs/EntityState"
+        },
+        "players": {
+          "items": {
+            "$ref": "#/$defs/PlayerInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "protocol_version",
+        "room_id",
+        "player_id",
+        "tick_hz",
+        "round_state",
+        "spawn",
+        "players"
+      ],
+      "title": "WelcomeMsg",
+      "type": "object"
+    }
+  },
+  "description": "BOL WebSocket protocol v1. Generated, do not edit.",
+  "properties": {
+    "client": {
+      "discriminator": {
+        "mapping": {
+          "join": "#/$defs/JoinMsg",
+          "move": "#/$defs/MoveMsg"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/JoinMsg"
+        },
+        {
+          "$ref": "#/$defs/MoveMsg"
+        }
+      ]
+    },
+    "server": {
+      "discriminator": {
+        "mapping": {
+          "correction": "#/$defs/CorrectionMsg",
+          "error": "#/$defs/ErrorMsg",
+          "player_joined": "#/$defs/PlayerJoinedMsg",
+          "player_left": "#/$defs/PlayerLeftMsg",
+          "snapshot": "#/$defs/SnapshotMsg",
+          "welcome": "#/$defs/WelcomeMsg"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/WelcomeMsg"
+        },
+        {
+          "$ref": "#/$defs/PlayerJoinedMsg"
+        },
+        {
+          "$ref": "#/$defs/PlayerLeftMsg"
+        },
+        {
+          "$ref": "#/$defs/SnapshotMsg"
+        },
+        {
+          "$ref": "#/$defs/CorrectionMsg"
+        },
+        {
+          "$ref": "#/$defs/ErrorMsg"
+        }
+      ]
+    }
+  },
+  "required": [
+    "client",
+    "server"
+  ],
+  "title": "Protocol",
+  "type": "object"
+}

@@ -1,0 +1,11 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+client/dist
+.git
+# Secrets: local env files anywhere in the tree must never reach an image layer.
+**/.env
+**/.env.*
+!**/.env.example

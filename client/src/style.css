@@ -1,0 +1,39 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1d2a1f;
+  --panel: rgb(255 255 255 / 0.88);
+  --accent: #4f8a3a;
+}
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; background: #a9d3f0; }
+
+.stage { position: fixed; inset: 0; }
+.stage canvas { display: block; }
+.labels { position: absolute; inset: 0; pointer-events: none; }
+
+.screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(#a9d3f0, #6b9e4c); z-index: 10; }
+.hud .screen { background: rgb(0 0 0 / 0.45); }
+.panel { background: var(--panel); padding: 2rem 2.5rem; border-radius: 14px; width: min(26rem, 92vw); box-shadow: 0 10px 30px rgb(0 0 0 / 0.2); }
+.panel h1 { margin: 0 0 0.5rem; letter-spacing: 0.15em; }
+.panel form { display: flex; gap: 0.5rem; }
+.panel input { flex: 1; font: inherit; padding: 0.55rem 0.7rem; border: 1px solid #bbb; border-radius: 8px; }
+
+button, .button { font: inherit; padding: 0.55rem 1rem; border: 0; border-radius: 8px; background: var(--accent); color: white; cursor: pointer; text-decoration: none; display: inline-block; }
+button:disabled { opacity: 0.6; cursor: wait; }
+.error { color: #b3261e; min-height: 1.2em; }
+
+.hud { position: fixed; inset: 0; pointer-events: none; }
+.hud .card, .hud .screen { pointer-events: auto; }
+.card { position: absolute; background: var(--panel); border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.9rem; }
+.card.room { top: 12px; left: 12px; display: grid; gap: 0.5rem; min-width: 13rem; }
+.card.help { bottom: 12px; left: 50%; transform: translateX(-50%); color: #444; }
+.status { color: #888; font-size: 0.8rem; }
+.status[data-state="connected"] { color: var(--accent); }
+.status[data-state="disconnected"] { color: #b3261e; }
+.players { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+.tag { margin-left: 0.4rem; font-size: 0.7rem; padding: 0 0.35rem; border-radius: 4px; background: #e3eadf; color: #3b5a2e; }
+.tag.bot, .nametag .bot { background: #ffe1a8; color: #7a4b00; }
+
+.nametag { font-size: 0.8rem; font-weight: 600; color: white; background: rgb(0 0 0 / 0.5); padding: 0.1rem 0.45rem; border-radius: 6px; white-space: nowrap; }
+.nametag.self { background: rgb(79 138 58 / 0.8); }
+.nametag .bot { font-size: 0.65rem; padding: 0 0.25rem; border-radius: 3px; }

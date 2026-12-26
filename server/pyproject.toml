@@ -1,0 +1,53 @@
+[project]
+name = "bol"
+version = "0.1.0"
+description = "BOL game server: rooms, game logic and bots over WebSockets"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pyright>=1.1.390",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+tools = [
+    "numpy>=2.1",
+    "pygltflib>=1.16",
+]
+
+[project.scripts]
+bol-server = "bol.main:run"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.pyright]
+include = ["src", "tests", "../tools"]
+pythonVersion = "3.12"
+# Strict for the server; the scene tools lean on untyped pygltflib, so they get standard checks.
+typeCheckingMode = "standard"
+strict = ["src", "tests"]
+extraPaths = ["../tools"]
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
