@@ -14,9 +14,13 @@ from bol.world.scene import PlaceEntity, SceneEntity, SceneManifest, WalkGrid
 class FakeOutbox:
     def __init__(self) -> None:
         self.sent: list[ServerMessage] = []
+        self.was_replaced = False
 
     def send(self, msg: ServerMessage) -> None:
         self.sent.append(msg)
+
+    def replaced(self) -> None:
+        self.was_replaced = True
 
     def of_type[T](self, cls: type[T]) -> list[T]:
         return [m for m in self.sent if isinstance(m, cls)]

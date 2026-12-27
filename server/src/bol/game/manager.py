@@ -48,6 +48,7 @@ class RoomManager:
             game=GameRules(
                 round_duration_s=self._settings.round_duration_s,
                 podium_size=self._settings.podium_size,
+                rejoin_grace_s=self._settings.rejoin_grace_s,
                 interact_range=self._settings.interact_range,
                 chat_radius=self._settings.chat_radius,
             ),

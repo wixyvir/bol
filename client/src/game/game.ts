@@ -1,4 +1,5 @@
 import { Connection, type CloseInfo } from "../net/connection";
+import { resumeToken, saveResumeToken } from "../net/resume";
 import type {
   GoalMsg,
   InteractionMsg,
@@ -10,7 +11,7 @@ import type {
   Vec3,
   WelcomeMsg,
 } from "../protocol";
-import { ordinal } from "../ui/format";
+import { goalToast, ordinal } from "../ui/format";
 import { Hud } from "../ui/hud";
 import { Avatar } from "./avatar";
 import { type Action, Controls } from "./controls";
@@ -61,6 +62,7 @@ export class Game {
   /** Local time (ms) when the round timer runs out. */
   private roundEndsAt = 0;
   private relockAfterChat = false;
+  private onlyWatching = false;
   private lastFrame = performance.now();
 
   constructor(
@@ -87,7 +89,7 @@ export class Game {
     this.grid = new WalkGrid(manifest.grid);
     this.manifest = manifest;
     for (const o of manifest.objects) this.objectNames.set(o.id, o.description || o.id);
-    this.conn = new Connection(this.roomId, name, {
+    this.conn = new Connection(this.roomId, name, resumeToken(this.roomId), {
       onMessage: (msg) => this.onMessage(msg),
       onClose: (info) => this.onClose(info),
     });
@@ -159,6 +161,7 @@ export class Game {
 
   private onWelcome(msg: WelcomeMsg): void {
     this.selfId = msg.player_id;
+    saveResumeToken(this.roomId, msg.resume_token);
     this.sendInterval = 1 / msg.tick_hz;
     this.interactRange = msg.interact_range;
     this.pos = msg.spawn.position;
@@ -190,14 +193,20 @@ export class Game {
         if (s.rank !== null && s.player_id !== this.selfId) this.hud.toast(`${s.name} finished ${ordinal(s.rank)}!`);
       }
     }
-    // Free the mouse for the podium buttons.
-    if (msg.state === "ended" && previous?.state === "playing") this.controls.releaseMouse();
+    // Free the mouse for the podium buttons, and keep it free if they were typing a message.
+    if (msg.state === "ended" && previous?.state === "playing") this.freeMouse();
+  }
+
+  private freeMouse(): void {
+    this.relockAfterChat = false;
+    this.controls.releaseMouse();
   }
 
   private onGoal(msg: GoalMsg): void {
+    this.onlyWatching = msg.goal === null;
     this.hud.setGoal(msg);
-    if (msg.reason === "completed") this.hud.toast("You found it!");
-    if (msg.reason === "target_left") this.hud.toast("The player you were looking for left. New goal!");
+    const toast = goalToast(msg);
+    if (toast) this.hud.toast(toast);
   }
 
   private onInteraction(msg: InteractionMsg): void {
@@ -212,6 +221,9 @@ export class Game {
         break;
       case "hands_full":
         this.hud.toast(`${other} is already carrying something.`);
+        break;
+      case "only_watching": // us: no prompt offers it; so it is about the other player
+        this.hud.toast(`${other} is only watching this round.`);
         break;
       case "nothing":
         this.hud.toast("Nothing happens.");
@@ -249,7 +261,7 @@ export class Game {
   private onClose(info: CloseInfo): void {
     if (this.disposed) return;
     this.world.renderer.setAnimationLoop(null);
-    this.controls.releaseMouse();
+    this.freeMouse();
     this.hud.setStatus("disconnected");
     if (info.code !== 1000) this.hud.showFatal(closeMessage(info));
   }
@@ -331,7 +343,8 @@ export class Game {
 
   private updateTarget(): void {
     const carried = this.objects.find((o) => o.held_by === this.selfId);
-    this.target = nearestTarget(this.pos[0], this.pos[2], this.targets());
+    const watching = this.onlyWatching && this.round?.state === "playing";
+    this.target = watching ? undefined : nearestTarget(this.pos[0], this.pos[2], this.targets());
     this.hud.setPrompt(promptLines(this.target, carried && this.objectNames.get(carried.id)));
   }
 
@@ -383,6 +396,8 @@ function closeMessage({ code }: CloseInfo): string {
       return "This room does not exist any more.";
     case 4409:
       return "This room is full.";
+    case 4410:
+      return "You joined this room again from another tab.";
     case 4008:
       return "Your connection was too slow to keep up.";
     default:

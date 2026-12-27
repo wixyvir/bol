@@ -44,10 +44,16 @@ class Table:
         for name in names:
             self.join(name)
 
-    def join(self, name: str) -> Player:
+    def join(self, name: str, token: str | None = None) -> Player:
         self.out[name] = FakeOutbox()
-        self.players[name] = self.room.join(name, self.out[name])
+        self.players[name] = self.room.join(name, self.out[name], token)
         return self.players[name]
+
+    def leave(self, name: str) -> str:
+        """Leave, and return the token that lets them come back."""
+        player = self.players[name]
+        self.room.leave(player.id)
+        return player.resume_token
 
     def start(self, **goals: Goal) -> None:
         """Start a round, then fix the goals so tests do not depend on the draw."""
@@ -204,6 +210,15 @@ def test_round_ends_when_time_is_up(clock: FakeClock) -> None:
     assert t.last_round("Ana").end_reason == "time_up"
 
 
+def test_no_finish_past_the_deadline_even_if_the_round_has_not_ended_yet(clock: FakeClock) -> None:
+    """The clock can cross the deadline between two reads (review MC05)."""
+    t = Table(clock, "Ana")
+    t.start(Ana=WELL)
+    ana = t.players["Ana"].id
+    assert not t.room.round.try_finish(ana, "place_well", clock.now + 600)
+    assert t.room.round.try_finish(ana, "place_well", clock.now + 599.9)
+
+
 def test_host_can_play_again(clock: FakeClock) -> None:
     t = Table(clock, "Ana")
     t.start(Ana=WELL)
@@ -222,18 +237,94 @@ def test_losing_your_target_player_deals_a_new_goal(clock: FakeClock) -> None:
     t.start(Ana=Goal("player", t.players["Cy"].id, "Cy"), Ben=WELL, Cy=KEY)
     t.room.leave(t.players["Cy"].id)
     msg = t.out["Ana"].of_type(GoalMsg)[-1]
-    assert msg.reason == "target_left"
+    assert msg.reason == "replaced"
     # The well is Ben's and the key was Cy's, who may come back: only the lamp is free.
     assert t.room.round.goals[t.players["Ana"].id] == LAMP
 
 
-def test_refresh_keeps_the_goal(clock: FakeClock) -> None:
+def test_player_goals_are_replaced_below_three_players(clock: FakeClock) -> None:
+    """Ana's target Ben stays, but with two left it is no search (review MC03)."""
+    t = Table(clock, "Ana", "Ben", "Cy")
+    t.start(Ana=Goal("player", t.players["Ben"].id, "Ben"), Ben=WELL, Cy=KEY)
+    t.leave("Cy")
+    assert t.out["Ana"].of_type(GoalMsg)[-1].reason == "replaced"
+    assert t.room.round.goals[t.players["Ana"].id] == LAMP
+
+
+def test_easy_goal_is_kept_when_nothing_else_is_free(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben", "Cy")
+    easy = Goal("player", t.players["Ben"].id, "Ben")
+    t.start(Ana=easy, Ben=WELL, Cy=KEY)
+    t.room.round.goals["gone"] = LAMP
+    t.leave("Cy")
+    assert t.room.round.goals[t.players["Ana"].id] == easy
+
+
+def test_lost_target_with_nothing_left_means_watching(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben", "Cy")
+    t.start(Ana=Goal("player", t.players["Cy"].id, "Cy"), Ben=WELL, Cy=KEY)
+    t.room.round.goals["gone"] = LAMP
+    t.leave("Cy")
+    msg = t.out["Ana"].of_type(GoalMsg)[-1]
+    assert (msg.reason, msg.goal) == ("replaced", None)
+
+
+def test_refresh_keeps_identity_and_goal(clock: FakeClock) -> None:
     t = Table(clock, "Ana", "Ben")
     t.start(Ana=LAMP, Ben=KEY)
-    t.room.leave(t.players["Ben"].id)
-    ben = t.join("Ben")
+    old_id = t.players["Ben"].id
+    ben = t.join("Ben", t.leave("Ben"))
+    assert ben.id == old_id
     assert t.room.round.goals[ben.id] == KEY
     assert t.last_round("Ben").state is RoundState.PLAYING
+
+
+def test_a_name_does_not_prove_who_you_are(clock: FakeClock) -> None:
+    """Joining as "Ben" must not reveal Ben's goal or take his rank (review HS01)."""
+    t = Table(clock, "Ana", "Ben")
+    t.start(Ana=LAMP, Ben=KEY)
+    t.put("Ben", 1.5, 7.5)
+    t.interact("Ben", "obj_key")
+    ben_id, token = t.players["Ben"].id, t.leave("Ben")
+
+    impostor = t.join("Ben", "made-up-token")
+    assert impostor.id != ben_id
+    assert impostor.resume_token not in (token, "made-up-token")
+    goal = t.out["Ben"].of_type(GoalMsg)[-1].goal
+    assert goal and (goal.description, goal.completed) == ("the well", False)
+    assert [s.player_id for s in t.last_round("Ben").standings] == [ben_id]
+
+    assert t.join("Ben", token).id == ben_id
+    goal = t.out["Ben"].of_type(GoalMsg)[-1].goal
+    assert goal and goal.completed
+
+
+def test_refresh_before_the_old_connection_is_gone(clock: FakeClock) -> None:
+    """The new connection takes over, even in a full room (review HK01)."""
+    t = Table(clock, "Ana", "Ben", "Cy", "Dee", "Eve")
+    assert t.room.is_full
+    t.start(Ana=LAMP, Ben=KEY)
+    ben, old = t.players["Ben"], t.out["Ben"]
+    t.put("Ben", 1.5, 7.5)
+    t.interact("Ben", "obj_key")
+
+    assert t.join("Ben", ben.resume_token) is ben
+    assert old.was_replaced
+    assert (ben.name, len(t.room)) == ("Ben", 5)
+    goal = t.out["Ben"].of_type(GoalMsg)[-1].goal
+    assert goal and goal.completed
+    held = t.room.held_object(ben.id)
+    assert held is not None and held.id == "obj_key"
+    assert t.room.apply_move(ben.id, ben.position, 1.0, seq=0), "the move counter restarts"
+
+    t.room.leave(ben.id, old)  # the old socket finally closes
+    assert ben.id in t.room.players
+
+
+def test_tokens_are_forgotten_when_there_is_nothing_to_resume(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben")
+    old_id = t.players["Ben"].id
+    assert t.join("Ben", t.leave("Ben")).id != old_id
 
 
 def test_a_finisher_who_refreshes_cannot_finish_twice(clock: FakeClock) -> None:
@@ -241,8 +332,7 @@ def test_a_finisher_who_refreshes_cannot_finish_twice(clock: FakeClock) -> None:
     t.start(Ana=LAMP, Ben=KEY)
     t.put("Ben", 1.5, 7.5)
     assert t.interact("Ben", "obj_key") == "goal_completed"
-    t.room.leave(t.players["Ben"].id)
-    t.join("Ben")
+    t.join("Ben", t.leave("Ben"))
     goal = t.out["Ben"].of_type(GoalMsg)[-1].goal
     assert goal and goal.completed
     t.put("Ben", 1.5, 7.5)
@@ -263,13 +353,65 @@ def test_late_joiner_gets_a_goal_or_watches(clock: FakeClock) -> None:
     assert t.out["Dee"].of_type(GoalMsg)[-1].goal is None
 
 
-def test_round_ends_when_the_last_searcher_leaves(clock: FakeClock) -> None:
+def test_watchers_cannot_sway_the_round(clock: FakeClock) -> None:
+    """Without a goal you may look, not touch (review MC04)."""
+    t = Table(clock, "Ana", "Ben", "Cy")
+    t.start(Ana=LAMP, Ben=KEY)
+    t.put("Cy", 8.5, 1.5)
+    assert t.interact("Cy", "obj_lamp") == "only_watching"
+    assert t.room.objects["obj_lamp"].held_by is None
+    t.put("Ana", 8.5, 1.5)
+    t.interact("Ana", "obj_lamp")
+    assert t.interact("Ana", "Cy") == "only_watching"
+
+
+def test_refresh_of_the_last_searcher_does_not_end_the_round(clock: FakeClock) -> None:
+    """Review HP01."""
     t = Table(clock, "Ana", "Ben")
     t.start(Ana=WELL, Ben=KEY)
     t.put("Ana", 4.5, 8.5)
     t.interact("Ana", "place_well")
-    t.room.leave(t.players["Ben"].id)
-    assert t.last_round("Ana").end_reason == "all_finished"
+    token = t.leave("Ben")
+    clock.advance(29)
+    t.room.step()
+    assert t.room.state is RoundState.PLAYING
+    t.join("Ben", token)
+    clock.advance(60)
+    t.room.step()
+    assert t.room.state is RoundState.PLAYING
+    assert t.room.round.goals[t.players["Ben"].id] == KEY
+
+
+def test_round_ends_once_the_last_searcher_is_gone_for_good(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben")
+    t.start(Ana=WELL, Ben=KEY)
+    t.put("Ana", 4.5, 8.5)
+    t.interact("Ana", "place_well")
+    t.leave("Ben")
+    clock.advance(30)
+    t.room.step()
+    msg = t.last_round("Ana")
+    assert msg.end_reason == "all_finished"
+    # Ben lost, and his goal is revealed like everyone's (review MP01).
+    assert [(s.name, s.rank, s.goal) for s in msg.standings] == [
+        ("Ana", 1, "the well"),
+        ("Ben", None, "a key"),
+    ]
+
+
+def test_round_with_only_watchers_ends(clock: FakeClock) -> None:
+    """Otherwise the new host would be stuck until the timer runs out (review MC06)."""
+    t = Table(clock, "Ana", "Ben", "Cy")
+    t.start(Ana=WELL, Ben=KEY, Cy=LAMP)
+    for name in ("Ana", "Ben", "Cy"):
+        t.leave(name)
+    clock.advance(60)
+    t.room.step()
+    assert t.room.state is RoundState.PLAYING, "an empty room waits for someone to come back"
+    dee = t.join("Dee")
+    t.room.step()
+    assert t.last_round("Dee").end_reason == "nobody_searching"
+    assert t.room.start_round(dee.id)
 
 
 # ---------------------------------------------------------------------- objects

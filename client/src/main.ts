@@ -1,5 +1,6 @@
 import "./style.css";
 import { Game } from "./game/game";
+import { resumeToken } from "./net/resume";
 import { NavigationGuard, parseRoute } from "./router";
 import { joinScreen, landingScreen, messageScreen } from "./ui/screens";
 
@@ -35,7 +36,8 @@ async function enterRoom(roomId: string, token: number): Promise<void> {
   if (!resp.ok) throw new Error(`the server answered HTTP ${resp.status}`);
   const status = (await resp.json()) as { humans: number; max_humans: number };
   if (!nav.isCurrent(token)) return;
-  if (status.humans >= status.max_humans) {
+  // After a refresh the server may still count our own old connection: let it decide.
+  if (status.humans >= status.max_humans && !resumeToken(roomId)) {
     show(messageScreen("Room full", `This room already has ${status.max_humans} players.`, { label: "Create a new room", href: "/" }));
     return;
   }

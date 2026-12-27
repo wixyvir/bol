@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     round_duration_s: float = Field(default=600.0, gt=0)
     podium_size: int = Field(default=3, ge=1)
     """The round ends once this many humans have completed their goal."""
+    rejoin_grace_s: float = Field(default=30.0, ge=0)
+    """How long a round waits for a searcher who left before it can end without them."""
     interact_range: float = Field(default=2.0, gt=0)
     """Reach for objects and players, in metres. Places use their own radius from the scene."""
     chat_radius: float = Field(default=10.0, gt=0)

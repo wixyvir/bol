@@ -225,7 +225,7 @@
         "reason": {
           "enum": [
             "assigned",
-            "target_left",
+            "replaced",
             "completed"
           ],
           "type": "string"
@@ -283,6 +283,7 @@
             "out_of_range",
             "already_held",
             "hands_full",
+            "only_watching",
             "unknown_target"
           ],
           "type": "string"
@@ -322,11 +323,25 @@
           "minLength": 1,
           "pattern": "^[^<>]+$",
           "type": "string"
+        },
+        "resume_token": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "From an earlier ``welcome`` in this room: come back as the same player"
         }
       },
       "required": [
         "type",
-        "name"
+        "name",
+        "resume_token"
       ],
       "title": "JoinMsg",
       "type": "object"
@@ -539,6 +554,7 @@
               "enum": [
                 "podium_full",
                 "all_finished",
+                "nobody_searching",
                 "time_up"
               ],
               "type": "string"
@@ -733,6 +749,10 @@
         "player_id": {
           "type": "string"
         },
+        "resume_token": {
+          "description": "Secret. Send it in ``join`` to come back as this player after a refresh",
+          "type": "string"
+        },
         "tick_hz": {
           "type": "integer"
         },
@@ -762,6 +782,7 @@
         "protocol_version",
         "room_id",
         "player_id",
+        "resume_token",
         "tick_hz",
         "interact_range",
         "chat_radius",

@@ -77,6 +77,11 @@ class JoinMsg(_Message):
 
     type: Literal["join"] = "join"
     name: DisplayName
+    resume_token: str | None = Field(
+        default=None,
+        max_length=64,
+        description="From an earlier ``welcome`` in this room: come back as the same player",
+    )
 
 
 class MoveMsg(_Message):
@@ -160,6 +165,9 @@ class WelcomeMsg(_Message):
     protocol_version: int = PROTOCOL_VERSION
     room_id: str
     player_id: str
+    resume_token: str = Field(
+        description="Secret. Send it in ``join`` to come back as this player after a refresh"
+    )
     tick_hz: int
     interact_range: float = Field(description="Reach for objects and players, in metres")
     chat_radius: float = Field(description="How far a chat message carries, in metres")
@@ -231,7 +239,7 @@ class GoalMsg(_Message):
 
     type: Literal["goal"] = "goal"
     goal: GoalInfo | None = Field(description="Null when no target was left: you only watch")
-    reason: Literal["assigned", "target_left", "completed"]
+    reason: Literal["assigned", "replaced", "completed"]
 
 
 InteractionOutcome = Literal[
@@ -243,6 +251,7 @@ InteractionOutcome = Literal[
     "out_of_range",
     "already_held",
     "hands_full",
+    "only_watching",
     "unknown_target",
 ]
 

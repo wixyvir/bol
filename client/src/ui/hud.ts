@@ -130,7 +130,9 @@ export class Hud {
           : el("div", { className: "goal", text: "Nothing left to find this round: enjoy the view." }),
       );
     } else {
-      this.round.replaceChildren(this.startControl(msg.state === "ended" ? "Play again" : "Start the round"));
+      const ended = msg.state === "ended";
+      this.round.replaceChildren(this.startControl(ended ? "Play again" : "Start the round"));
+      if (ended) this.round.append(" ", this.podiumButton());
     }
   }
 
@@ -141,6 +143,12 @@ export class Hud {
       button.blur();
       this.actions.onStart();
     });
+    return button;
+  }
+
+  private podiumButton(): HTMLElement {
+    const button = el("button", { className: "secondary", text: "Show podium", attrs: { type: "button" } });
+    button.addEventListener("click", () => this.showPodium());
     return button;
   }
 

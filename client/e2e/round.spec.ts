@@ -35,6 +35,18 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
   await ana.page.keyboard.press("Enter");
   await expect(ana.page.locator(".chat-log")).toContainText("found mine");
 
+  // Refreshing mid-round, even as the last one searching, keeps the round and the goal.
+  const benGoal = await ben.page.locator(".goal").innerText();
+  await ben.reload();
+  await expect(ben.page.locator(".goal")).toHaveText(benGoal);
+  await expect(ana.page.locator(".players li")).toHaveText([/^Ana/, /^Ben(?! 2)/]);
+
+  // Ana is typing with the mouse captured when the round ends: the podium needs the mouse.
+  await ana.page.locator("canvas").click({ position: { x: 480, y: 300 } });
+  await expect.poll(() => ana.page.evaluate(() => document.pointerLockElement?.tagName)).toBe("CANVAS");
+  await ana.page.keyboard.press("Enter");
+  await ana.page.keyboard.type("nearly there?");
+
   await ben.completeGoal();
   expect(ben.messages.filter((m) => m.type === "chat")).toHaveLength(1);
   for (const { page } of [ana, ben]) {
@@ -42,7 +54,15 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
     await expect(podium).toContainText("Everyone found their goal.");
     await expect(podium.locator(".winners li")).toHaveText([/^1stAnafound /, /^2ndBenfound /]);
   }
+  await ana.page.keyboard.press("Enter");
+  await ana.page.waitForTimeout(300);
+  expect(await ana.page.evaluate(() => document.pointerLockElement)).toBeNull();
   await ana.page.screenshot({ path: testInfo.outputPath("podium.png") });
+
+  // The podium can be put aside and opened again.
+  await ana.page.getByRole("button", { name: "Look around" }).click();
+  await expect(ana.page.getByRole("dialog")).toHaveCount(0);
+  await ana.page.getByRole("button", { name: "Show podium" }).click();
 
   await ana.page.getByRole("dialog").getByRole("button", { name: "Play again" }).click();
   await expect(ben.page.getByRole("dialog")).toHaveCount(0);

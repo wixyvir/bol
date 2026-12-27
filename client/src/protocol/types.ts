@@ -32,6 +32,10 @@ export interface Protocol {
 export interface JoinMsg {
   type: "join";
   name: string;
+  /**
+   * From an earlier ``welcome`` in this room: come back as the same player
+   */
+  resume_token: string | null;
 }
 /**
  * The client's own avatar pose, sent at up to ``tick_hz``.
@@ -110,6 +114,10 @@ export interface WelcomeMsg {
   protocol_version: number;
   room_id: string;
   player_id: string;
+  /**
+   * Secret. Send it in ``join`` to come back as this player after a refresh
+   */
+  resume_token: string;
   tick_hz: number;
   /**
    * Reach for objects and players, in metres
@@ -236,7 +244,7 @@ export interface RoundMsg {
    * Finishers in order; once ended, followed by everyone who lost
    */
   standings: Standing[];
-  end_reason: ("podium_full" | "all_finished" | "time_up") | null;
+  end_reason: ("podium_full" | "all_finished" | "nobody_searching" | "time_up") | null;
 }
 /**
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -270,7 +278,7 @@ export interface GoalMsg {
    * Null when no target was left: you only watch
    */
   goal: GoalInfo | null;
-  reason: "assigned" | "target_left" | "completed";
+  reason: "assigned" | "replaced" | "completed";
 }
 /**
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -302,6 +310,7 @@ export interface InteractionMsg {
     | "out_of_range"
     | "already_held"
     | "hands_full"
+    | "only_watching"
     | "unknown_target";
   /**
    * The object that changed hands, if any

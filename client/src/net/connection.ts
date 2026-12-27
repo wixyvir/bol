@@ -11,10 +11,10 @@ export interface ConnectionHandlers {
 export class Connection {
   private readonly ws: WebSocket;
 
-  constructor(roomId: string, name: string, handlers: ConnectionHandlers) {
+  constructor(roomId: string, name: string, resumeToken: string | null, handlers: ConnectionHandlers) {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
     this.ws = new WebSocket(`${scheme}://${location.host}/ws/rooms/${encodeURIComponent(roomId)}`);
-    this.ws.addEventListener("open", () => this.send({ type: "join", name }));
+    this.ws.addEventListener("open", () => this.send({ type: "join", name, resume_token: resumeToken }));
     this.ws.addEventListener("message", (ev: MessageEvent<string>) => {
       let msg: ServerMessage;
       try {

@@ -29,10 +29,21 @@ export class Player {
     const player = new Player(await (await browser.newContext({ viewport: { width: 960, height: 600 } })).newPage());
     await player.page.goto(url);
     await player.page.getByPlaceholder("Your name").fill(name);
-    await player.page.getByRole("button", { name: "Join" }).click();
-    await expect(player.page.locator(".status")).toHaveText("connected");
-    await expect.poll(() => player.snapshot?.entities.some((e) => e.id === player.id)).toBe(true);
+    await player.enter();
     return player;
+  }
+
+  /** Refresh the page and join again; the name is remembered. */
+  async reload(): Promise<void> {
+    this.snapshot = undefined;
+    await this.page.reload();
+    await this.enter();
+  }
+
+  private async enter(): Promise<void> {
+    await this.page.getByRole("button", { name: "Join" }).click();
+    await expect(this.page.locator(".status")).toHaveText("connected");
+    await expect.poll(() => this.snapshot?.entities.some((e) => e.id === this.id)).toBe(true);
   }
 
   position(): Point {

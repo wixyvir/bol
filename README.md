@@ -133,6 +133,8 @@ uv run --project server --group tools python tools/build_scene.py
 - The round ends with 3 finishers, when every human has finished, or after 10 minutes. The host
   can then play again.
 - Chat messages only go to players within 10 m, so nobody can eavesdrop from a modified client.
-- Leaving drops what you carry. Refreshing the page mid-round gives you back the same goal
-  (matched by display name); if the player you were looking for leaves, you get a new one.
+- Leaving drops what you carry. Refreshing the page mid-round gives you back the same goal:
+  the tab keeps a secret token from `welcome` and sends it in `join`. The round waits 30 seconds
+  for a searcher who left before it can end without them. If the player you were looking for
+  leaves, you get a new goal.
 - Empty rooms survive 2 minutes (so a refresh keeps the room), then are closed.

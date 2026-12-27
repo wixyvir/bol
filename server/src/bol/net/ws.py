@@ -82,7 +82,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             # and room.join(), so it cannot be closed in between.
             raise _Reject("room_not_found", "this room does not exist", CLOSE_ROOM_NOT_FOUND)
         try:
-            player = room.join(first.name, outbox)
+            player = room.join(first.name, outbox, first.resume_token)
         except RoomFullError as e:
             raise _Reject("room_full", "this room is full", CLOSE_ROOM_FULL) from e
 
@@ -94,6 +94,8 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
                     raise
                 outbox.send(r.error)  # recoverable: report and keep the connection
                 continue
+            if player.outbox is not outbox:
+                break  # the player came back on a new connection: this one no longer counts
             match msg:
                 case MoveMsg():
                     room.apply_move(player.id, msg.position, msg.rotation, msg.seq)
@@ -117,5 +119,5 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
         pass
     finally:
         if room is not None and player is not None:
-            room.leave(player.id)
+            room.leave(player.id, outbox)
         await outbox.aclose()

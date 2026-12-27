@@ -10,12 +10,13 @@ import contextlib
 import logging
 import math
 import random
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from bol.game.goals import Goal, assign_goals
+from bol.game.goals import MIN_PLAYERS_FOR_PLAYER_GOALS, Goal, assign_goals
 from bol.game.ids import new_id
 from bol.game.round import Round
 from bol.game.state import RoundState
@@ -59,6 +60,10 @@ class Outbox(Protocol):
         """Queue a message for the player; must never block."""
         ...
 
+    def replaced(self) -> None:
+        """The player came back on another connection: close this one."""
+        ...
+
 
 class RoomFullError(Exception):
     pass
@@ -67,6 +72,7 @@ class RoomFullError(Exception):
 @dataclass
 class Player:
     id: str
+    resume_token: str
     name: str
     outbox: Outbox
     position: tuple[float, float, float]
@@ -98,6 +104,7 @@ class WorldObject:
 class GameRules:
     round_duration_s: float = 600.0
     podium_size: int = 3
+    rejoin_grace_s: float = 30.0
     interact_range: float = 2.0
     chat_radius: float = 10.0
 
@@ -140,12 +147,16 @@ class Room:
     empty_since: float | None = None
     round: Round = field(init=False)
     objects: dict[str, WorldObject] = field(init=False)
+    _seats: dict[str, str] = field(default_factory=dict[str, str], init=False)
+    """Player id by resume token, for everyone present or with a goal to come back to."""
     _joins: int = field(default=0, init=False)
     _task: asyncio.Task[None] | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.empty_since = self.clock()
-        self.round = Round(self.game.round_duration_s, self.game.podium_size)
+        self.round = Round(
+            self.game.round_duration_s, self.game.podium_size, self.game.rejoin_grace_s
+        )
         self.objects = self._objects_at_start()
 
     @property
@@ -158,11 +169,22 @@ class Room:
     def is_full(self) -> bool:
         return len(self.players) >= self.max_humans
 
-    def join(self, name: str, outbox: Outbox) -> Player:
+    def join(self, name: str, outbox: Outbox, resume_token: str | None = None) -> Player:
+        """Add a player, or bring one back when ``resume_token`` is theirs.
+
+        Only the token proves who someone is: names are public, so they never do.
+        """
+        returning_id = self._seats.get(resume_token) if resume_token else None
+        if returning_id in self.players:
+            # A refresh can reach us before the old connection is known to be gone.
+            return self._take_over(self.players[returning_id], outbox)
         if self.is_full:
             raise RoomFullError(self.id)
+        if resume_token is None or returning_id is None:  # unknown tokens are never adopted
+            resume_token, returning_id = secrets.token_urlsafe(16), new_id(8)
         player = Player(
-            id=new_id(8),
+            id=returning_id,
+            resume_token=resume_token,
             name=self._unique_name(name),
             outbox=outbox,
             position=self._free_spawn(),
@@ -172,21 +194,11 @@ class Room:
             chat_at=self.clock(),
         )
         self.players[player.id] = player
+        self._seats[player.resume_token] = player.id
         self.host_id = self.host_id or player.id
         self.empty_since = None
 
-        outbox.send(
-            WelcomeMsg(
-                room_id=self.id,
-                player_id=player.id,
-                tick_hz=self.tick_hz,
-                interact_range=self.game.interact_range,
-                chat_radius=self.game.chat_radius,
-                round_state=self.state,
-                spawn=player.state(),
-                players=[p.info(self.host_id) for p in self.players.values()],
-            )
-        )
+        self._welcome(player)
         self._broadcast(PlayerJoinedMsg(player=player.info(self.host_id)), exclude=player.id)
         if self.round.playing:
             self._join_round(player)
@@ -195,13 +207,42 @@ class Room:
         log.info("room %s: %r joined as %s (%d players)", self.id, name, player.id, len(self))
         return player
 
-    def leave(self, player_id: str) -> None:
+    def _take_over(self, player: Player, outbox: Outbox) -> Player:
+        player.outbox.replaced()
+        player.outbox = outbox
+        player.last_seq = -1  # the new client counts its moves from the start
+        self._welcome(player)
+        if self.round.playing:
+            self._send_goal(player, "assigned")
+        outbox.send(self._round_msg())
+        log.info("room %s: %s reconnected", self.id, player.id)
+        return player
+
+    def _welcome(self, player: Player) -> None:
+        player.outbox.send(
+            WelcomeMsg(
+                room_id=self.id,
+                player_id=player.id,
+                resume_token=player.resume_token,
+                tick_hz=self.tick_hz,
+                interact_range=self.game.interact_range,
+                chat_radius=self.game.chat_radius,
+                round_state=self.state,
+                spawn=player.state(),
+                players=[p.info(self.host_id) for p in self.players.values()],
+            )
+        )
+
+    def leave(self, player_id: str, outbox: Outbox | None = None) -> None:
+        """Remove a player. With ``outbox``, only if that is still their connection."""
         player = self.players.get(player_id)
-        if player is None:
+        if player is None or (outbox is not None and player.outbox is not outbox):
             return
         self.drop(player_id)  # what they carried stays in the world
         del self.players[player_id]
-        self.round.go_away(player_id, player.name)
+        self.round.go_away(player_id, self.clock())
+        if player_id not in self.round.goals:
+            del self._seats[player.resume_token]  # nothing to come back to
         if self.host_id == player_id:
             # Hand the host role to the longest-present player (dicts keep insertion order).
             self.host_id = next(iter(self.players), None)
@@ -288,7 +329,8 @@ class Room:
         if not goals:
             return self._refuse(player, "no_goals", "this scene has nothing to find")
 
-        self.round.start(goals, self.clock())
+        self.round.start(goals, names, self.clock())
+        self._seats = {p.resume_token: p.id for p in self.players.values()}
         self.objects = self._objects_at_start()
         self._broadcast(self._round_msg())
         spawns = self.rng.sample(self.scene.spawns, len(self.scene.spawns))
@@ -311,33 +353,38 @@ class Room:
 
     def _join_round(self, player: Player) -> None:
         """Someone joins mid-round: give back the goal they left with, or a new one."""
-        goal = self.round.come_back(player.id, player.name)
-        if goal is None:
+        self.round.come_back(player.id, player.name)
+        if player.id not in self.round.goals:
             self._deal_goal(player)
         self._send_goal(player, "assigned")
         self._replace_lost_goals()  # the goal they came back to may target someone who left
 
-    def _deal_goal(self, player: Player) -> None:
-        self.round.goals.pop(player.id, None)
+    def _deal_goal(self, player: Player) -> bool:
+        """Give the player a new goal; False (and no change) when no target is free."""
         # An object already in their hands would be no search at all.
         held = {o.id for o in self.objects.values() if o.held_by == player.id}
         taken = self.round.taken_targets() | held
-        self.round.goals |= assign_goals([player.id], self._names(), self.scene, self.rng, taken)
+        goals = assign_goals([player.id], self._names(), self.scene, self.rng, taken)
+        for player_id, goal in goals.items():
+            self.round.set_goal(player_id, player.name, goal)
+        return bool(goals)
 
     def _replace_lost_goals(self) -> None:
-        """Deal a new goal to anyone still looking for a player who has left."""
+        """Deal a new goal to anyone looking for a player who left, or for the only other one."""
         if not self.round.playing:
             return
         for player in self.players.values():
             goal = self.round.goals.get(player.id)
-            if (
-                goal is not None
-                and goal.kind == "player"
-                and goal.target_id not in self.players
-                and not self.round.has_finished(player.id)
-            ):
-                self._deal_goal(player)
-                self._send_goal(player, "target_left")
+            if goal is None or goal.kind != "player" or self.round.has_finished(player.id):
+                continue
+            target_left = goal.target_id not in self.players
+            if not target_left and len(self) >= MIN_PLAYERS_FOR_PLAYER_GOALS:
+                continue
+            if not self._deal_goal(player):
+                if not target_left:
+                    continue  # an easy goal beats none
+                del self.round.goals[player.id]
+            self._send_goal(player, "replaced")
 
     def _names(self) -> dict[str, str]:
         return {p.id: p.name for p in self.players.values()}
@@ -348,7 +395,7 @@ class Room:
             log.info("room %s: round ended (%s)", self.id, self.round.end_reason)
 
     def _try_finish(self, player: Player, target_id: str) -> bool:
-        if not self.round.try_finish(player.id, player.name, target_id, self.clock()):
+        if not self.round.try_finish(player.id, target_id, self.clock()):
             return False
         self._send_goal(player, "completed")
         self._broadcast(self._round_msg())
@@ -360,24 +407,24 @@ class Room:
         standings = [
             Standing(
                 player_id=f.player_id,
-                name=f.name,
+                name=self.round.names[f.player_id],
                 rank=rank,
                 time_s=f.time_s,
-                goal=f.goal.description if ended else None,
+                goal=self.round.goals[f.player_id].description if ended else None,
             )
             for rank, f in enumerate(self.round.finishers, start=1)
         ]
         if ended:
             standings += [
                 Standing(
-                    player_id=p.id,
-                    name=p.name,
+                    player_id=player_id,
+                    name=self.round.names[player_id],
                     rank=None,
                     time_s=None,
-                    goal=self.round.goals[p.id].description,
+                    goal=goal.description,
                 )
-                for p in self.players.values()
-                if p.id in self.round.goals and not self.round.has_finished(p.id)
+                for player_id, goal in self.round.goals.items()
+                if not self.round.has_finished(player_id)
             ]
         return RoundMsg(
             state=self.round.state,
@@ -388,7 +435,7 @@ class Room:
         )
 
     def _send_goal(
-        self, player: Player, reason: Literal["assigned", "target_left", "completed"]
+        self, player: Player, reason: Literal["assigned", "replaced", "completed"]
     ) -> None:
         goal: Goal | None = self.round.goals.get(player.id)
         info = goal and GoalInfo(
@@ -406,7 +453,9 @@ class Room:
         player = self.players[player_id]
         object_id: str | None = None
         outcome: InteractionOutcome
-        if target_id in self.objects:
+        if self._only_watches(player_id):
+            outcome = "only_watching"
+        elif target_id in self.objects:
             outcome = self._take(player, self.objects[target_id])
             object_id = target_id if outcome in ("picked_up", "goal_completed") else None
         elif target_id in self.players and target_id != player_id:
@@ -417,6 +466,10 @@ class Room:
             InteractionMsg(target_id=target_id, outcome=outcome, object_id=object_id)
         )
         return outcome
+
+    def _only_watches(self, player_id: str) -> bool:
+        """Without a goal, a player must not sway the round for others."""
+        return self.round.playing and player_id not in self.round.goals
 
     def held_object(self, player_id: str) -> WorldObject | None:
         return next((o for o in self.objects.values() if o.held_by == player_id), None)
@@ -454,6 +507,8 @@ class Room:
         obj = self.held_object(player.id)
         if obj is None:
             return "nothing", None
+        if self._only_watches(other.id):
+            return "only_watching", None
         if self.held_object(other.id) is not None:
             return "hands_full", None
         obj.held_by = other.id

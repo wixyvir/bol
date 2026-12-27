@@ -103,6 +103,23 @@ def test_round_over_the_wire(client: TestClient) -> None:
         assert _next(ana, "snapshot")["objects"]
 
 
+def test_reconnecting_replaces_the_old_connection(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as old:
+        old.send_json({"type": "join", "name": "Ana"})
+        first = _next(old, "welcome")
+        with client.websocket_connect(f"/ws/rooms/{room_id}") as new:
+            token = first["resume_token"]
+            new.send_json({"type": "join", "name": "Ana", "resume_token": token})
+            again = _next(new, "welcome")
+            assert again["player_id"] == first["player_id"]
+            assert [p["name"] for p in again["players"]] == ["Ana"]
+            assert _closed_with(old) == 4410
+            old.close()
+            _next(new, "snapshot")
+            assert client.get(f"/api/rooms/{room_id}").json()["humans"] == 1
+
+
 def test_unknown_room_is_rejected(client: TestClient) -> None:
     with client.websocket_connect("/ws/rooms/doesnotexist") as ws:
         assert ws.receive_json()["code"] == "room_not_found"
