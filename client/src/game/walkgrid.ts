@@ -12,6 +12,8 @@ export interface SceneManifest {
   version: number;
   name: string;
   grid: WalkGridData;
+  objects: { id: string; description: string; position: [number, number, number] }[];
+  places: { id: string; description: string; position: [number, number, number]; radius: number }[];
 }
 
 export class WalkGrid {
@@ -42,7 +44,10 @@ export class WalkGrid {
 
     for (let n = Math.abs(iEnd - i) + Math.abs(jEnd - j); n > 0; n--) {
       if (i === iEnd && j === jEnd) break;
-      if (Math.abs(tMaxX - tMaxZ) <= 1e-9 * Math.max(1, Math.abs(tMaxX))) {
+      // Only finite distances can meet at a corner: a move along one axis has an
+      // infinite tMax on the other, and Infinity <= Infinity would make every step a corner.
+      const corner = Number.isFinite(tMaxX + tMaxZ) && Math.abs(tMaxX - tMaxZ) <= 1e-9 * Math.max(1, tMaxX);
+      if (corner) {
         if (!(this.cellWalkable(i + stepI, j) && this.cellWalkable(i, j + stepJ))) return false;
         i += stepI;
         j += stepJ;

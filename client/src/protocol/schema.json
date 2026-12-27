@@ -1,8 +1,46 @@
 {
   "$defs": {
+    "ChatMsg": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat",
+          "default": "chat",
+          "type": "string"
+        },
+        "speaker_id": {
+          "type": "string"
+        },
+        "speaker_name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "speaker_id",
+        "speaker_name",
+        "text",
+        "to"
+      ],
+      "title": "ChatMsg",
+      "type": "object"
+    },
     "CorrectionMsg": {
       "additionalProperties": false,
-      "description": "The server rejected a ``move``; the client must snap back to this pose.",
+      "description": "The client must snap to this pose: its ``move`` was rejected, or a round starts.",
       "properties": {
         "type": {
           "const": "correction",
@@ -36,7 +74,8 @@
         "reason": {
           "enum": [
             "too_fast",
-            "not_walkable"
+            "not_walkable",
+            "respawn"
           ],
           "type": "string"
         }
@@ -49,6 +88,22 @@
         "reason"
       ],
       "title": "CorrectionMsg",
+      "type": "object"
+    },
+    "DropMsg": {
+      "additionalProperties": false,
+      "description": "Put down the carried object.",
+      "properties": {
+        "type": {
+          "const": "drop",
+          "default": "drop",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "DropMsg",
       "type": "object"
     },
     "EntityState": {
@@ -101,7 +156,11 @@
             "room_full",
             "bad_message",
             "not_joined",
-            "already_joined"
+            "already_joined",
+            "not_host",
+            "round_running",
+            "no_goals",
+            "rate_limited"
           ],
           "type": "string"
         },
@@ -115,6 +174,139 @@
         "message"
       ],
       "title": "ErrorMsg",
+      "type": "object"
+    },
+    "GoalInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "player",
+            "object",
+            "place"
+          ],
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "description",
+        "completed"
+      ],
+      "title": "GoalInfo",
+      "type": "object"
+    },
+    "GoalMsg": {
+      "additionalProperties": false,
+      "description": "Your own secret goal. Never sent to anyone else.",
+      "properties": {
+        "type": {
+          "const": "goal",
+          "default": "goal",
+          "type": "string"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoalInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when no target was left: you only watch"
+        },
+        "reason": {
+          "enum": [
+            "assigned",
+            "replaced",
+            "completed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "goal",
+        "reason"
+      ],
+      "title": "GoalMsg",
+      "type": "object"
+    },
+    "InteractMsg": {
+      "additionalProperties": false,
+      "description": "Use the one interact action on an object, player or place in range.",
+      "properties": {
+        "type": {
+          "const": "interact",
+          "default": "interact",
+          "type": "string"
+        },
+        "target_id": {
+          "maxLength": 100,
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "target_id"
+      ],
+      "title": "InteractMsg",
+      "type": "object"
+    },
+    "InteractionMsg": {
+      "additionalProperties": false,
+      "description": "What an ``interact`` did, told to the player who did it (or who received an object).",
+      "properties": {
+        "type": {
+          "const": "interaction",
+          "default": "interaction",
+          "type": "string"
+        },
+        "target_id": {
+          "description": "The interact target; for ``received``, the giver",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "goal_completed",
+            "picked_up",
+            "gave",
+            "received",
+            "nothing",
+            "out_of_range",
+            "already_held",
+            "hands_full",
+            "only_watching",
+            "unknown_target"
+          ],
+          "type": "string"
+        },
+        "object_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The object that changed hands, if any"
+        }
+      },
+      "required": [
+        "type",
+        "target_id",
+        "outcome",
+        "object_id"
+      ],
+      "title": "InteractionMsg",
       "type": "object"
     },
     "JoinMsg": {
@@ -131,11 +323,25 @@
           "minLength": 1,
           "pattern": "^[^<>]+$",
           "type": "string"
+        },
+        "resume_token": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "From an earlier ``welcome`` in this room: come back as the same player"
         }
       },
       "required": [
         "type",
-        "name"
+        "name",
+        "resume_token"
       ],
       "title": "JoinMsg",
       "type": "object"
@@ -184,6 +390,50 @@
         "seq"
       ],
       "title": "MoveMsg",
+      "type": "object"
+    },
+    "ObjectState": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "position": {
+          "description": "World position [x, y, z] in metres",
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array",
+          "items": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "additionalItems": false
+        },
+        "held_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Id of the player carrying it"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "held_by"
+      ],
+      "title": "ObjectState",
       "type": "object"
     },
     "PlayerInfo": {
@@ -265,6 +515,67 @@
       "title": "PlayerLeftMsg",
       "type": "object"
     },
+    "RoundMsg": {
+      "additionalProperties": false,
+      "description": "Round state, sent on joining and on every change.",
+      "properties": {
+        "type": {
+          "const": "round",
+          "default": "round",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RoundState"
+        },
+        "remaining_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Time left when sent; null unless playing"
+        },
+        "podium_size": {
+          "type": "integer"
+        },
+        "standings": {
+          "description": "Finishers in order; once ended, followed by everyone who lost",
+          "items": {
+            "$ref": "#/$defs/Standing"
+          },
+          "type": "array"
+        },
+        "end_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "podium_full",
+                "all_finished",
+                "nobody_searching",
+                "time_up"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "state",
+        "remaining_s",
+        "podium_size",
+        "standings",
+        "end_reason"
+      ],
+      "title": "RoundMsg",
+      "type": "object"
+    },
     "RoundState": {
       "enum": [
         "lobby",
@@ -275,9 +586,45 @@
       "title": "RoundState",
       "type": "string"
     },
+    "SayMsg": {
+      "additionalProperties": false,
+      "description": "Proximity chat: only players within ``chat_radius`` receive it.",
+      "properties": {
+        "type": {
+          "const": "say",
+          "default": "say",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Player this is addressed to; others still hear"
+        }
+      },
+      "required": [
+        "type",
+        "text",
+        "to"
+      ],
+      "title": "SayMsg",
+      "type": "object"
+    },
     "SnapshotMsg": {
       "additionalProperties": false,
-      "description": "Authoritative poses of every entity, broadcast every tick.",
+      "description": "Authoritative poses of every player and object, broadcast every tick.",
       "properties": {
         "type": {
           "const": "snapshot",
@@ -296,15 +643,91 @@
             "$ref": "#/$defs/EntityState"
           },
           "type": "array"
+        },
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/ObjectState"
+          },
+          "type": "array"
         }
       },
       "required": [
         "type",
         "tick",
         "server_time",
-        "entities"
+        "entities",
+        "objects"
       ],
       "title": "SnapshotMsg",
+      "type": "object"
+    },
+    "Standing": {
+      "additionalProperties": false,
+      "properties": {
+        "player_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1 is the winner; null for players who lost"
+        },
+        "time_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Seconds from round start to completion"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they had to find; null until the round ends"
+        }
+      },
+      "required": [
+        "player_id",
+        "name",
+        "rank",
+        "time_s",
+        "goal"
+      ],
+      "title": "Standing",
+      "type": "object"
+    },
+    "StartMsg": {
+      "additionalProperties": false,
+      "description": "The host starts a round, from the lobby or again after the podium.",
+      "properties": {
+        "type": {
+          "const": "start",
+          "default": "start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "StartMsg",
       "type": "object"
     },
     "WelcomeMsg": {
@@ -317,7 +740,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 1,
+          "default": 2,
           "type": "integer"
         },
         "room_id": {
@@ -326,8 +749,20 @@
         "player_id": {
           "type": "string"
         },
+        "resume_token": {
+          "description": "Secret. Send it in ``join`` to come back as this player after a refresh",
+          "type": "string"
+        },
         "tick_hz": {
           "type": "integer"
+        },
+        "interact_range": {
+          "description": "Reach for objects and players, in metres",
+          "type": "number"
+        },
+        "chat_radius": {
+          "description": "How far a chat message carries, in metres",
+          "type": "number"
         },
         "round_state": {
           "$ref": "#/$defs/RoundState"
@@ -347,7 +782,10 @@
         "protocol_version",
         "room_id",
         "player_id",
+        "resume_token",
         "tick_hz",
+        "interact_range",
+        "chat_radius",
         "round_state",
         "spawn",
         "players"
@@ -356,13 +794,17 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v1. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v2. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
         "mapping": {
+          "drop": "#/$defs/DropMsg",
+          "interact": "#/$defs/InteractMsg",
           "join": "#/$defs/JoinMsg",
-          "move": "#/$defs/MoveMsg"
+          "move": "#/$defs/MoveMsg",
+          "say": "#/$defs/SayMsg",
+          "start": "#/$defs/StartMsg"
         },
         "propertyName": "type"
       },
@@ -372,16 +814,32 @@
         },
         {
           "$ref": "#/$defs/MoveMsg"
+        },
+        {
+          "$ref": "#/$defs/StartMsg"
+        },
+        {
+          "$ref": "#/$defs/InteractMsg"
+        },
+        {
+          "$ref": "#/$defs/DropMsg"
+        },
+        {
+          "$ref": "#/$defs/SayMsg"
         }
       ]
     },
     "server": {
       "discriminator": {
         "mapping": {
+          "chat": "#/$defs/ChatMsg",
           "correction": "#/$defs/CorrectionMsg",
           "error": "#/$defs/ErrorMsg",
+          "goal": "#/$defs/GoalMsg",
+          "interaction": "#/$defs/InteractionMsg",
           "player_joined": "#/$defs/PlayerJoinedMsg",
           "player_left": "#/$defs/PlayerLeftMsg",
+          "round": "#/$defs/RoundMsg",
           "snapshot": "#/$defs/SnapshotMsg",
           "welcome": "#/$defs/WelcomeMsg"
         },
@@ -402,6 +860,18 @@
         },
         {
           "$ref": "#/$defs/CorrectionMsg"
+        },
+        {
+          "$ref": "#/$defs/RoundMsg"
+        },
+        {
+          "$ref": "#/$defs/GoalMsg"
+        },
+        {
+          "$ref": "#/$defs/InteractionMsg"
+        },
+        {
+          "$ref": "#/$defs/ChatMsg"
         },
         {
           "$ref": "#/$defs/ErrorMsg"

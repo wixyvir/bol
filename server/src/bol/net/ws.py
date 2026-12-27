@@ -11,7 +11,18 @@ from bol.config import Settings
 from bol.game.manager import RoomManager
 from bol.game.room import Player, Room, RoomFullError
 from bol.net.connection import WebSocketOutbox
-from bol.net.protocol import ErrorCode, ErrorMsg, JoinMsg, MoveMsg, client_message_adapter
+from bol.net.protocol import (
+    AnyClientMessage,
+    DropMsg,
+    ErrorCode,
+    ErrorMsg,
+    InteractMsg,
+    JoinMsg,
+    MoveMsg,
+    SayMsg,
+    StartMsg,
+    client_message_adapter,
+)
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +41,7 @@ class _Reject(Exception):
         self.close_code = close_code
 
 
-async def _receive_message(ws: WebSocket, max_bytes: int) -> JoinMsg | MoveMsg:
+async def _receive_message(ws: WebSocket, max_bytes: int) -> AnyClientMessage:
     event = await ws.receive()
     if event["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(event.get("code", 1000))
@@ -71,7 +82,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             # and room.join(), so it cannot be closed in between.
             raise _Reject("room_not_found", "this room does not exist", CLOSE_ROOM_NOT_FOUND)
         try:
-            player = room.join(first.name, outbox)
+            player = room.join(first.name, outbox, first.resume_token)
         except RoomFullError as e:
             raise _Reject("room_full", "this room is full", CLOSE_ROOM_FULL) from e
 
@@ -83,9 +94,19 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
                     raise
                 outbox.send(r.error)  # recoverable: report and keep the connection
                 continue
+            if player.outbox is not outbox:
+                break  # the player came back on a new connection: this one no longer counts
             match msg:
                 case MoveMsg():
                     room.apply_move(player.id, msg.position, msg.rotation, msg.seq)
+                case StartMsg():
+                    room.start_round(player.id)
+                case InteractMsg():
+                    room.interact(player.id, msg.target_id)
+                case DropMsg():
+                    room.drop(player.id)
+                case SayMsg():
+                    room.say(player.id, msg.text, msg.to)
                 case JoinMsg():
                     outbox.send(ErrorMsg(code="already_joined", message="already joined"))
 
@@ -98,5 +119,5 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
         pass
     finally:
         if room is not None and player is not None:
-            room.leave(player.id)
+            room.leave(player.id, outbox)
         await outbox.aclose()

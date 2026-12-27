@@ -26,7 +26,35 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .hud .card, .hud .screen { pointer-events: auto; }
 .card { position: absolute; background: var(--panel); border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.9rem; }
 .card.room { top: 12px; left: 12px; display: grid; gap: 0.5rem; min-width: 13rem; }
-.card.help { bottom: 12px; left: 50%; transform: translateX(-50%); color: #444; }
+.bottom { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 0.5rem; }
+.card.help { position: static; color: #444; font-size: 0.8rem; }
+.prompt { display: grid; gap: 0.25rem; justify-items: center; }
+.prompt-line { background: rgb(0 0 0 / 0.65); color: white; font-weight: 600; padding: 0.3rem 0.8rem; border-radius: 8px; }
+[hidden] { display: none !important; }
+
+.card.round { top: 12px; left: 50%; transform: translateX(-50%); text-align: center; }
+.round-top { display: flex; gap: 0.8rem; justify-content: center; align-items: baseline; }
+.timer { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.timer.urgent { color: #b3261e; }
+.found { color: #666; font-size: 0.8rem; }
+.goal { margin-top: 0.2rem; }
+.goal.done { color: #3b6e2a; }
+
+.toasts { position: absolute; top: 110px; left: 50%; transform: translateX(-50%); display: grid; gap: 0.4rem; justify-items: center; }
+.toast { background: rgb(29 42 31 / 0.85); color: white; padding: 0.4rem 0.9rem; border-radius: 8px; }
+
+.card.chat { bottom: 70px; left: 12px; width: min(20rem, 40vw); display: grid; gap: 0.4rem; }
+.chat-log { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; overflow-wrap: anywhere; display: grid; gap: 0.15rem; }
+.chat-log .self strong { color: #3b6e2a; }
+.chat input { width: 100%; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 6px; }
+.bubble { background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
+
+.podium h2 { font-size: 0.95rem; margin: 1rem 0 0.3rem; }
+.podium ol, .podium ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.podium .rank { display: inline-block; min-width: 2.6rem; font-weight: 700; color: var(--accent); }
+.podium .detail { margin-left: 0.5rem; color: #555; font-size: 0.85rem; }
+.podium .actions { margin-top: 1.2rem; display: flex; gap: 0.6rem; align-items: center; }
+button.secondary { background: #e3eadf; color: #3b5a2e; }
 .status { color: #888; font-size: 0.8rem; }
 .status[data-state="connected"] { color: var(--accent); }
 .status[data-state="disconnected"] { color: #b3261e; }

@@ -7,11 +7,21 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v1. Generated, do not edit.
+ * BOL WebSocket protocol v2. Generated, do not edit.
  */
 export interface Protocol {
-  client: JoinMsg | MoveMsg;
-  server: WelcomeMsg | PlayerJoinedMsg | PlayerLeftMsg | SnapshotMsg | CorrectionMsg | ErrorMsg;
+  client: JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg;
+  server:
+    | WelcomeMsg
+    | PlayerJoinedMsg
+    | PlayerLeftMsg
+    | SnapshotMsg
+    | CorrectionMsg
+    | RoundMsg
+    | GoalMsg
+    | InteractionMsg
+    | ChatMsg
+    | ErrorMsg;
 }
 /**
  * First message on a new connection.
@@ -22,6 +32,10 @@ export interface Protocol {
 export interface JoinMsg {
   type: "join";
   name: string;
+  /**
+   * From an earlier ``welcome`` in this room: come back as the same player
+   */
+  resume_token: string | null;
 }
 /**
  * The client's own avatar pose, sent at up to ``tick_hz``.
@@ -48,6 +62,48 @@ export interface MoveMsg {
   seq: number;
 }
 /**
+ * The host starts a round, from the lobby or again after the podium.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "StartMsg".
+ */
+export interface StartMsg {
+  type: "start";
+}
+/**
+ * Use the one interact action on an object, player or place in range.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "InteractMsg".
+ */
+export interface InteractMsg {
+  type: "interact";
+  target_id: string;
+}
+/**
+ * Put down the carried object.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "DropMsg".
+ */
+export interface DropMsg {
+  type: "drop";
+}
+/**
+ * Proximity chat: only players within ``chat_radius`` receive it.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "SayMsg".
+ */
+export interface SayMsg {
+  type: "say";
+  text: string;
+  /**
+   * Player this is addressed to; others still hear
+   */
+  to: string | null;
+}
+/**
  * Sent once after a successful ``join``.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -58,7 +114,19 @@ export interface WelcomeMsg {
   protocol_version: number;
   room_id: string;
   player_id: string;
+  /**
+   * Secret. Send it in ``join`` to come back as this player after a refresh
+   */
+  resume_token: string;
   tick_hz: number;
+  /**
+   * Reach for objects and players, in metres
+   */
+  interact_range: number;
+  /**
+   * How far a chat message carries, in metres
+   */
+  chat_radius: number;
   round_state: RoundState;
   spawn: EntityState;
   players: PlayerInfo[];
@@ -106,7 +174,7 @@ export interface PlayerLeftMsg {
   new_host_id: string | null;
 }
 /**
- * Authoritative poses of every entity, broadcast every tick.
+ * Authoritative poses of every player and object, broadcast every tick.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "SnapshotMsg".
@@ -119,9 +187,28 @@ export interface SnapshotMsg {
    */
   server_time: number;
   entities: EntityState[];
+  objects: ObjectState[];
 }
 /**
- * The server rejected a ``move``; the client must snap back to this pose.
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "ObjectState".
+ */
+export interface ObjectState {
+  id: string;
+  /**
+   * World position [x, y, z] in metres
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  position: [number, number, number];
+  /**
+   * Id of the player carrying it
+   */
+  held_by: string | null;
+}
+/**
+ * The client must snap to this pose: its ``move`` was rejected, or a round starts.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "CorrectionMsg".
@@ -137,7 +224,109 @@ export interface CorrectionMsg {
    */
   position: [number, number, number];
   rotation: number;
-  reason: "too_fast" | "not_walkable";
+  reason: "too_fast" | "not_walkable" | "respawn";
+}
+/**
+ * Round state, sent on joining and on every change.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "RoundMsg".
+ */
+export interface RoundMsg {
+  type: "round";
+  state: RoundState;
+  /**
+   * Time left when sent; null unless playing
+   */
+  remaining_s: number | null;
+  podium_size: number;
+  /**
+   * Finishers in order; once ended, followed by everyone who lost
+   */
+  standings: Standing[];
+  end_reason: ("podium_full" | "all_finished" | "nobody_searching" | "time_up") | null;
+}
+/**
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "Standing".
+ */
+export interface Standing {
+  player_id: string;
+  name: string;
+  /**
+   * 1 is the winner; null for players who lost
+   */
+  rank: number | null;
+  /**
+   * Seconds from round start to completion
+   */
+  time_s: number | null;
+  /**
+   * What they had to find; null until the round ends
+   */
+  goal: string | null;
+}
+/**
+ * Your own secret goal. Never sent to anyone else.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "GoalMsg".
+ */
+export interface GoalMsg {
+  type: "goal";
+  /**
+   * Null when no target was left: you only watch
+   */
+  goal: GoalInfo | null;
+  reason: "assigned" | "replaced" | "completed";
+}
+/**
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "GoalInfo".
+ */
+export interface GoalInfo {
+  kind: "player" | "object" | "place";
+  description: string;
+  completed: boolean;
+}
+/**
+ * What an ``interact`` did, told to the player who did it (or who received an object).
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "InteractionMsg".
+ */
+export interface InteractionMsg {
+  type: "interaction";
+  /**
+   * The interact target; for ``received``, the giver
+   */
+  target_id: string;
+  outcome:
+    | "goal_completed"
+    | "picked_up"
+    | "gave"
+    | "received"
+    | "nothing"
+    | "out_of_range"
+    | "already_held"
+    | "hands_full"
+    | "only_watching"
+    | "unknown_target";
+  /**
+   * The object that changed hands, if any
+   */
+  object_id: string | null;
+}
+/**
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "ChatMsg".
+ */
+export interface ChatMsg {
+  type: "chat";
+  speaker_id: string;
+  speaker_name: string;
+  text: string;
+  to: string | null;
 }
 /**
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -145,6 +334,15 @@ export interface CorrectionMsg {
  */
 export interface ErrorMsg {
   type: "error";
-  code: "room_not_found" | "room_full" | "bad_message" | "not_joined" | "already_joined";
+  code:
+    | "room_not_found"
+    | "room_full"
+    | "bad_message"
+    | "not_joined"
+    | "already_joined"
+    | "not_host"
+    | "round_running"
+    | "no_goals"
+    | "rate_limited";
   message: string;
 }

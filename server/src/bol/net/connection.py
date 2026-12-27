@@ -13,6 +13,7 @@ from bol.net.protocol import ServerMessage, SnapshotMsg
 log = logging.getLogger(__name__)
 
 SLOW_CLIENT_CLOSE_CODE = 4008
+REPLACED_CLOSE_CODE = 4410
 
 
 class WebSocketOutbox:
@@ -30,6 +31,7 @@ class WebSocketOutbox:
         self._max_queue = max_queue
         self._ready = asyncio.Event()
         self._writer: asyncio.Task[None] | None = None
+        self._closing: asyncio.Task[None] | None = None  # keeps the task referenced
         self._stopping = False
         self.closed = False
 
@@ -43,14 +45,21 @@ class WebSocketOutbox:
             self._queue = deque(m for m in self._queue if not isinstance(m, SnapshotMsg))
         if len(self._queue) >= self._max_queue:
             log.warning("client too slow, disconnecting")
-            self.closed = True
-            self._stopping = True
-            self._queue.clear()
-            self._ready.set()
-            asyncio.get_running_loop().create_task(self._close(SLOW_CLIENT_CLOSE_CODE))
+            self._abort(SLOW_CLIENT_CLOSE_CODE)
             return
         self._queue.append(msg)
         self._ready.set()
+
+    def replaced(self) -> None:
+        self._abort(REPLACED_CLOSE_CODE)
+
+    def _abort(self, code: int) -> None:
+        """Drop whatever is queued and close the socket."""
+        self.closed = True
+        self._stopping = True
+        self._queue.clear()
+        self._ready.set()
+        self._closing = asyncio.get_running_loop().create_task(self._close(code))
 
     def start(self) -> None:
         self._writer = asyncio.create_task(self._write_loop(), name="ws-writer")

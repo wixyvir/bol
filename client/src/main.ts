@@ -1,7 +1,7 @@
 import "./style.css";
 import { Game } from "./game/game";
+import { resumeToken } from "./net/resume";
 import { NavigationGuard, parseRoute } from "./router";
-import { Hud } from "./ui/hud";
 import { joinScreen, landingScreen, messageScreen } from "./ui/screens";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -36,19 +36,20 @@ async function enterRoom(roomId: string, token: number): Promise<void> {
   if (!resp.ok) throw new Error(`the server answered HTTP ${resp.status}`);
   const status = (await resp.json()) as { humans: number; max_humans: number };
   if (!nav.isCurrent(token)) return;
-  if (status.humans >= status.max_humans) {
+  // After a refresh the server may still count our own old connection: let it decide.
+  if (status.humans >= status.max_humans && !resumeToken(roomId)) {
     show(messageScreen("Room full", `This room already has ${status.max_humans} players.`, { label: "Create a new room", href: "/" }));
     return;
   }
   show(
     joinScreen(roomId, (name) => {
       if (!nav.isCurrent(token)) return;
-      const hud = new Hud(roomId);
       const stage = document.createElement("div");
       stage.className = "stage";
-      app.replaceChildren(stage, hud.root);
-      game = new Game(stage, hud);
-      game.start(roomId, name).catch((e: unknown) => {
+      app.replaceChildren(stage);
+      game = new Game(stage, roomId);
+      app.append(game.hud.root);
+      game.start(name).catch((e: unknown) => {
         if (!nav.isCurrent(token)) return;
         leaveGame();
         showError(e);

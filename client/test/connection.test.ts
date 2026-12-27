@@ -47,7 +47,7 @@ describe("Connection", () => {
   function connect() {
     const messages: ServerMessage[] = [];
     const closes: number[] = [];
-    const conn = new Connection("abcd234567", "Ana", {
+    const conn = new Connection("abcd234567", "Ana", "t0ken", {
       onMessage: (m) => messages.push(m),
       onClose: ({ code }) => closes.push(code),
     });
@@ -59,7 +59,7 @@ describe("Connection", () => {
     expect(socket.url).toBe("wss://bol.test/ws/rooms/abcd234567");
     expect(socket.sent).toEqual([]);
     socket.open();
-    expect(socket.sent.map((s) => JSON.parse(s))).toEqual([{ type: "join", name: "Ana" }]);
+    expect(socket.sent.map((s) => JSON.parse(s))).toEqual([{ type: "join", name: "Ana", resume_token: "t0ken" }]);
   });
 
   it("delivers server messages and skips malformed ones", () => {

@@ -8,10 +8,15 @@ function colorFor(id: string): THREE.Color {
   return new THREE.Color().setHSL((h % 360) / 360, 0.55, 0.55);
 }
 
+const BUBBLE_MS = 6000;
+
 /** Low-poly avatar: body, head, a nose showing which way it faces, and a name tag. */
 export class Avatar {
   readonly root = new THREE.Group();
   private readonly label: HTMLDivElement;
+  private readonly tag: CSS2DObject;
+  private readonly bubble = document.createElement("div");
+  private bubbleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: string, name: string, opts: { isSelf?: boolean; isBot?: boolean } = {}) {
     const mat = new THREE.MeshStandardMaterial({ color: colorFor(id), flatShading: true });
@@ -33,9 +38,19 @@ export class Avatar {
     this.label = document.createElement("div");
     this.label.className = "nametag" + (opts.isSelf ? " self" : "");
     this.setName(name, opts.isBot ?? false);
-    const tag = new CSS2DObject(this.label);
-    tag.position.y = 1.95;
-    this.root.add(tag);
+    this.tag = new CSS2DObject(this.label);
+    this.tag.position.y = 1.95;
+    this.root.add(this.tag);
+
+    // The renderer owns the outer element's display, so the bubble itself is a child.
+    this.bubble.className = "bubble";
+    this.bubble.hidden = true;
+    const anchor = document.createElement("div");
+    anchor.append(this.bubble);
+    const bubbleTag = new CSS2DObject(anchor);
+    bubbleTag.position.y = 2.2;
+    bubbleTag.center.set(0.5, 1); // grows upwards from just above the name tag
+    this.root.add(bubbleTag);
   }
 
   setName(name: string, isBot: boolean): void {
@@ -48,14 +63,27 @@ export class Avatar {
     }
   }
 
+  say(text: string): void {
+    this.bubble.textContent = text;
+    this.bubble.hidden = false;
+    clearTimeout(this.bubbleTimer);
+    this.bubbleTimer = setTimeout(() => (this.bubble.hidden = true), BUBBLE_MS);
+  }
+
+  setNameVisible(visible: boolean): void {
+    this.tag.visible = visible;
+  }
+
   setPose(position: readonly [number, number, number], rotation: number): void {
     this.root.position.set(position[0], position[1], position[2]);
     this.root.rotation.y = rotation;
   }
 
   dispose(): void {
+    clearTimeout(this.bubbleTimer);
     this.root.removeFromParent();
     this.label.remove();
+    this.bubble.parentElement?.remove();
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();

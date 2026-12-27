@@ -49,3 +49,13 @@ describe("WalkGrid.segmentWalkable (same cases as the server tests)", () => {
     expect(g.slide(0.4, 0.25, 0.8, 0)).toEqual([0.4, 0.25]);
   });
 });
+
+it("walks straight past an obstacle on either side", () => {
+  // Moves exactly along an axis never cross a corner, so the side cells must not matter.
+  const grid = new WalkGrid({ origin: [0, 0], cell_size: 1, width: 3, height: 3, rows: ["###", ".#.", "###"] });
+  expect(grid.segmentWalkable(1.5, 0.5, 1.5, 2.5)).toBe(true);
+  expect(grid.segmentWalkable(1.5, 2.5, 1.5, 0.5)).toBe(true);
+  const turned = new WalkGrid({ origin: [0, 0], cell_size: 1, width: 3, height: 3, rows: ["#.#", "###", "#.#"] });
+  expect(turned.segmentWalkable(0.5, 1.5, 2.5, 1.5)).toBe(true);
+  expect(turned.segmentWalkable(2.5, 1.5, 0.5, 1.5)).toBe(true);
+});

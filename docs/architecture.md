@@ -82,9 +82,12 @@ The server is the single source of truth for who is where, who holds what, who h
 | --- | --- | --- |
 | Client → server | `join` | display name |
 | Client → server | `move` | position, rotation |
+| Client → server | `start` | none (host only) |
 | Client → server | `interact` | target id |
+| Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
 | Server → client | `snapshot` | positions of all entities, held objects |
+| Server → client | `interaction` | what your `interact` did |
 | Server → client | `chat` | speaker, text, addressed to |
 | Server → client | `goal` | your private goal |
 | Server → client | `round` | state, timer, finishers, podium |

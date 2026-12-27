@@ -8,15 +8,19 @@ from bol.config import REPO_ROOT, Settings
 from bol.game.room import MovementRules, Room
 from bol.main import create_app
 from bol.net.protocol import ServerMessage
-from bol.world.scene import SceneEntity, SceneManifest, WalkGrid
+from bol.world.scene import PlaceEntity, SceneEntity, SceneManifest, WalkGrid
 
 
 class FakeOutbox:
     def __init__(self) -> None:
         self.sent: list[ServerMessage] = []
+        self.was_replaced = False
 
     def send(self, msg: ServerMessage) -> None:
         self.sent.append(msg)
+
+    def replaced(self) -> None:
+        self.was_replaced = True
 
     def of_type[T](self, cls: type[T]) -> list[T]:
         return [m for m in self.sent if isinstance(m, cls)]
@@ -45,6 +49,23 @@ def tiny_scene() -> SceneManifest:
             SceneEntity(id="spawn_1", position=(1.5, 0.0, 1.5)),
             SceneEntity(id="spawn_2", position=(3.5, 0.0, 1.5)),
         ],
+    )
+
+
+def game_scene() -> SceneManifest:
+    """The tiny scene with two objects and a place to find."""
+    return tiny_scene().model_copy(
+        update={
+            "objects": [
+                SceneEntity(id="obj_key", position=(1.5, 0.0, 8.5), description="a key"),
+                SceneEntity(id="obj_lamp", position=(8.5, 0.0, 2.5), description="a lamp"),
+            ],
+            "places": [
+                PlaceEntity(
+                    id="place_well", position=(4.5, 0.0, 8.5), description="the well", radius=1.5
+                )
+            ],
+        }
     )
 
 

@@ -7,6 +7,8 @@ export class World {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
   readonly renderer: THREE.WebGLRenderer;
+  /** ``obj_*`` nodes by id: live entities, positioned from server snapshots. */
+  readonly objects = new Map<string, THREE.Object3D>();
   private readonly labels = new CSS2DRenderer();
   private readonly abort = new AbortController();
 
@@ -53,15 +55,17 @@ export class World {
   async loadScene(url: string): Promise<void> {
     const gltf = await new GLTFLoader().loadAsync(url);
     gltf.scene.traverse((node) => {
-      // Markers are gameplay data, not visuals. obj_* nodes stay visible: they become
-      // live entities driven by the server in milestone 2.
+      // Markers are gameplay data, not visuals.
       if (node.name.startsWith("place_") || node.name.startsWith("spawn_")) node.visible = false;
+      if (node.name.startsWith("obj_")) this.objects.set(node.name, node);
       if (node instanceof THREE.Mesh) {
         node.castShadow = !node.name.startsWith("walk_");
         node.receiveShadow = true;
       }
     });
     this.scene.add(gltf.scene);
+    // Objects move in world space, wherever the scene file nests them.
+    for (const node of this.objects.values()) this.scene.attach(node);
   }
 
   render(): void {
