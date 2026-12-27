@@ -46,6 +46,12 @@ export class Player {
     await expect.poll(() => this.snapshot?.entities.some((e) => e.id === this.id)).toBe(true);
   }
 
+  /** Where the server last said a player is. */
+  whereIs(playerId: string): Point | undefined {
+    const found = this.snapshot?.entities.find((e) => e.id === playerId);
+    return found && [found.position[0], found.position[2]];
+  }
+
   position(): Point {
     const me = this.snapshot?.entities.find((e) => e.id === this.id);
     if (!me) throw new Error("no snapshot yet");

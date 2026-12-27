@@ -12,7 +12,7 @@ import math
 import random
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -21,6 +21,7 @@ from bol.game.ids import new_id
 from bol.game.round import Round
 from bol.game.state import RoundState
 from bol.net.protocol import (
+    BotDebugMsg,
     ChatMsg,
     CorrectionMsg,
     EntityState,
@@ -65,6 +66,26 @@ class Outbox(Protocol):
         ...
 
 
+class Bots(Protocol):
+    """The room's bots. Implemented in :mod:`bol.bots.crew`; the room only says when."""
+
+    def enter(self) -> None:
+        """A round is about to start: join the room with :meth:`Room.add_bot`."""
+        ...
+
+    def start(self, goals: Collection[Goal]) -> None:
+        """The round starts. ``goals`` are the humans' goals, without their owners."""
+        ...
+
+    def step(self) -> None:
+        """Called on every tick of a round while a human is present."""
+        ...
+
+    def stop(self) -> None:
+        """Stop acting and cancel pending work. Safe to call at any time."""
+        ...
+
+
 class RoomFullError(Exception):
     pass
 
@@ -83,12 +104,20 @@ class Player:
     last_seq: int = -1
     chat_tokens: float = CHAT_BURST
     chat_at: float = 0.0
+    kind: Literal["human", "bot"] = "human"
+    thinking: bool = False
+    """A bot is working out an answer to a human."""
 
     def info(self, host_id: str | None) -> PlayerInfo:
-        return PlayerInfo(id=self.id, name=self.name, kind="human", is_host=self.id == host_id)
+        return PlayerInfo(id=self.id, name=self.name, kind=self.kind, is_host=self.id == host_id)
 
     def state(self) -> EntityState:
-        return EntityState(id=self.id, position=self.position, rotation=self.rotation)
+        return EntityState(
+            id=self.id,
+            position=self.position,
+            rotation=self.rotation,
+            thinking=self.thinking,
+        )
 
 
 @dataclass
@@ -141,7 +170,9 @@ class Room:
     clock: Clock = time.monotonic
     game: GameRules = field(default_factory=GameRules)
     rng: random.Random = field(default_factory=random.Random)
+    bots: Bots | None = None
     players: dict[str, Player] = field(default_factory=dict[str, Player])
+    """Everyone in the room, humans and bots."""
     host_id: str | None = None
     tick: int = 0
     empty_since: float | None = None
@@ -166,8 +197,13 @@ class Room:
     # ------------------------------------------------------------------ membership
 
     @property
+    def humans(self) -> list[Player]:
+        """Human players, longest present first (dicts keep insertion order)."""
+        return [p for p in self.players.values() if p.kind == "human"]
+
+    @property
     def is_full(self) -> bool:
-        return len(self.players) >= self.max_humans
+        return len(self.humans) >= self.max_humans
 
     def join(self, name: str, outbox: Outbox, resume_token: str | None = None) -> Player:
         """Add a player, or bring one back when ``resume_token`` is theirs.
@@ -244,14 +280,37 @@ class Room:
         if player_id not in self.round.goals:
             del self._seats[player.resume_token]  # nothing to come back to
         if self.host_id == player_id:
-            # Hand the host role to the longest-present player (dicts keep insertion order).
-            self.host_id = next(iter(self.players), None)
-        if not self.players:
+            self.host_id = next((p.id for p in self.humans), None)
+        if not self.humans:
             self.empty_since = self.clock()
         self._broadcast(PlayerLeftMsg(player_id=player_id, new_host_id=self.host_id))
         self._replace_lost_goals()
         self._check_round_end()
         log.info("room %s: %s left (%d players)", self.id, player_id, len(self))
+
+    def add_bot(self, name: str, outbox: Outbox, position: tuple[float, float, float]) -> Player:
+        """Add a bot. It counts neither as host nor towards ``max_humans``."""
+        bot = Player(
+            id=new_id(8),
+            resume_token="",
+            name=self._unique_name(name),
+            outbox=outbox,
+            position=position,
+            rotation=0.0,
+            budget=0.0,
+            budget_at=self.clock(),
+            chat_at=self.clock(),
+            kind="bot",
+        )
+        self.players[bot.id] = bot
+        self._broadcast(PlayerJoinedMsg(player=bot.info(self.host_id)), exclude=bot.id)
+        return bot
+
+    def remove_bot(self, bot_id: str) -> None:
+        """Only between rounds: a goal may target the bot."""
+        self.drop(bot_id)
+        del self.players[bot_id]
+        self._broadcast(PlayerLeftMsg(player_id=bot_id, new_host_id=self.host_id))
 
     def _free_spawn(self) -> tuple[float, float, float]:
         """First spawn point nobody stands near; cycles through them when all are taken."""
@@ -324,19 +383,23 @@ class Room:
             return self._refuse(player, "not_host", "only the host can start the round")
         if self.round.playing:
             return self._refuse(player, "round_running", "the round is already running")
+        if self.bots is not None:
+            self.bots.enter()  # before the goals: a bot can be someone's target
         names = self._names()
-        goals = assign_goals(list(names), names, self.scene, self.rng)
+        goals = assign_goals([p.id for p in self.humans], names, self.scene, self.rng)
         if not goals:
             return self._refuse(player, "no_goals", "this scene has nothing to find")
 
         self.round.start(goals, names, self.clock())
-        self._seats = {p.resume_token: p.id for p in self.players.values()}
+        self._seats = {p.resume_token: p.id for p in self.humans}
         self.objects = self._objects_at_start()
         self._broadcast(self._round_msg())
         spawns = self.rng.sample(self.scene.spawns, len(self.scene.spawns))
-        for n, p in enumerate(self.players.values()):
+        for n, p in enumerate(self.humans):
             self._respawn(p, spawns[n % len(spawns)].position)
             self._send_goal(p, "assigned")
+        if self.bots is not None:
+            self.bots.start(goals.values())
         log.info("room %s: round started with %d players", self.id, len(self))
         return True
 
@@ -373,7 +436,7 @@ class Room:
         """Deal a new goal to anyone looking for a player who left, or for the only other one."""
         if not self.round.playing:
             return
-        for player in self.players.values():
+        for player in self.humans:
             goal = self.round.goals.get(player.id)
             if goal is None or goal.kind != "player" or self.round.has_finished(player.id):
                 continue
@@ -390,7 +453,9 @@ class Room:
         return {p.id: p.name for p in self.players.values()}
 
     def _check_round_end(self) -> None:
-        if self.round.check_end(self.players, self.clock()):
+        if self.round.check_end([p.id for p in self.humans], self.clock()):
+            if self.bots is not None:
+                self.bots.stop()
             self._broadcast(self._round_msg())
             log.info("room %s: round ended (%s)", self.id, self.round.end_reason)
 
@@ -468,8 +533,12 @@ class Room:
         return outcome
 
     def _only_watches(self, player_id: str) -> bool:
-        """Without a goal, a player must not sway the round for others."""
-        return self.round.playing and player_id not in self.round.goals
+        """Without a goal, a human must not sway the round for others."""
+        return (
+            self.round.playing
+            and player_id not in self.round.goals
+            and self.players[player_id].kind == "human"
+        )
 
     def held_object(self, player_id: str) -> WorldObject | None:
         return next((o for o in self.objects.values() if o.held_by == player_id), None)
@@ -565,18 +634,21 @@ class Room:
     # ------------------------------------------------------------------ simulation loop
 
     def step(self) -> None:
-        """Advance one tick. Bots will hook in here in milestone 3."""
+        """Advance one tick."""
         self.tick += 1
         self._check_round_end()
-        if self.players:
-            self._broadcast(
-                SnapshotMsg(
-                    tick=self.tick,
-                    server_time=self.clock(),
-                    entities=[p.state() for p in self.players.values()],
-                    objects=[self._object_state(o) for o in self.objects.values()],
-                )
+        if not self.humans:
+            return  # nobody is watching: bots pause too, which also saves model calls
+        if self.bots is not None and self.round.playing:
+            self.bots.step()
+        self._broadcast(
+            SnapshotMsg(
+                tick=self.tick,
+                server_time=self.clock(),
+                entities=[p.state() for p in self.players.values()],
+                objects=[self._object_state(o) for o in self.objects.values()],
             )
+        )
 
     def _object_state(self, obj: WorldObject) -> ObjectState:
         holder = self.players.get(obj.held_by) if obj.held_by else None
@@ -591,6 +663,8 @@ class Room:
             self._task = asyncio.create_task(self._run(), name=f"room-{self.id}")
 
     async def stop(self) -> None:
+        if self.bots is not None:
+            self.bots.stop()
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -608,6 +682,10 @@ class Room:
                 log.exception("room %s: tick %d failed", self.id, self.tick)
             next_at = next_deadline(next_at, loop.time(), period)
             await asyncio.sleep(next_at - loop.time())
+
+    def tell_humans(self, msg: BotDebugMsg) -> None:
+        for p in self.humans:
+            p.outbox.send(msg)
 
     def _broadcast(self, msg: ServerMessage, exclude: str | None = None) -> None:
         for p in self.players.values():

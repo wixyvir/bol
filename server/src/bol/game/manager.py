@@ -5,6 +5,7 @@ import contextlib
 import logging
 import time
 
+from bol.bots.crew import BotService
 from bol.config import Settings
 from bol.game.ids import new_id
 from bol.game.room import Clock, GameRules, MovementRules, Room
@@ -24,7 +25,14 @@ class TooManyRoomsError(Exception):
 
 
 class RoomManager:
-    def __init__(self, settings: Settings, scene: SceneManifest, clock: Clock = time.monotonic):
+    def __init__(
+        self,
+        settings: Settings,
+        scene: SceneManifest,
+        clock: Clock = time.monotonic,
+        bots: BotService | None = None,
+    ) -> None:
+        self._bots = bots
         self._settings = settings
         self._scene = scene
         self._clock = clock
@@ -56,6 +64,8 @@ class RoomManager:
             tick_hz=self._settings.tick_hz,
             clock=self._clock,
         )
+        if self._bots is not None:
+            self._bots.attach(room)
         self._rooms[room_id] = room
         room.start()
         log.info("room %s created (%d rooms)", room_id, len(self._rooms))

@@ -46,7 +46,7 @@ One Python process (FastAPI, asyncio) runs rooms, game logic and bots in memory;
 | Tooling | uv, ruff, pyright, pytest + pytest-asyncio | Fast installs, lint, type checks, async tests with a mocked LLM |
 | Deployment | One Docker container behind Caddy (TLS) | One process holds all state, so no scaling layer is needed for 5 humans + 10 bots |
 
-LLM settings live in environment variables (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), never in code. Mistral supports function calling, which the bots use to choose actions ([Mistral docs](https://docs.mistral.ai/capabilities/function_calling)).
+LLM settings live in environment variables (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), never in code. Mistral supports function calling, which the bots use to choose actions ([Mistral docs](https://docs.mistral.ai/capabilities/function_calling)). Mistral Large 4 always reasons and defaults to high effort, so calls ask for low effort ([release note](https://docs.mistral.ai/resources/release-notes/2026-10-29-mistral-large-4-reasoning-effort-update)).
 
 ## Game server
 
@@ -121,6 +121,11 @@ The mind wakes on events, in priority order:
 - Tools the model can call: `say(text, to)`, `move_to(target_id)`, `follow(player_id)`, `pick_up(object_id)`, `drop()`, `give(player_id)`, `wait(seconds)`.
 
 Tool calls are validated with Pydantic and checked against the world (target exists, in range) before the body runs them; invalid calls are ignored and logged.
+
+As built in milestone 3, each tool also takes an optional private `thought` (shown in the debug
+overlay), and `move_to` accepts `hiding_spot`, a quiet place the server picks. A bot must put an
+object down after 45 seconds, because objects cannot be taken from their holder. Chatter between
+bots is remembered but only wakes the bot it is addressed to, a few times in a row at most.
 
 **LLM scheduler**
 

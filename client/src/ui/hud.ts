@@ -1,5 +1,6 @@
 import type { ChatMsg, GoalMsg, PlayerInfo, RoundMsg, Standing } from "../protocol";
 import { ChatBox } from "./chat";
+import { BotDebugPanel } from "./debug";
 import { el } from "./dom";
 import { clockText, endReasonText, ordinal } from "./format";
 import { messageScreen } from "./screens";
@@ -22,6 +23,7 @@ export class Hud {
   private readonly prompt = el("div", { className: "prompt" });
   private readonly toasts = el("div", { className: "toasts", attrs: { role: "status" } });
   private readonly chat: ChatBox;
+  readonly debug = new BotDebugPanel();
   private podium: HTMLElement | undefined;
   private fatalShown = false;
 
@@ -56,11 +58,12 @@ export class Hud {
       this.round,
       this.toasts,
       this.chat.root,
+      this.debug.root,
       el("div", { className: "bottom" }, [
         this.prompt,
         el("div", {
           className: "card help",
-          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat · Esc to free the mouse",
+          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat with anyone nearby, bots too · Esc to free the mouse",
         }),
       ]),
     ]);

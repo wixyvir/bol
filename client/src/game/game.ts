@@ -122,6 +122,7 @@ export class Game {
       case "player_left":
         this.remotes.get(msg.player_id)?.avatar.dispose();
         this.remotes.delete(msg.player_id);
+        this.hud.debug.remove(msg.player_id);
         this.hostChanged(msg.new_host_id);
         break;
       case "snapshot":
@@ -150,6 +151,9 @@ export class Game {
         avatar?.say(msg.text);
         break;
       }
+      case "bot_debug":
+        this.hud.debug.update(msg);
+        break;
       case "error":
         console.warn(`server error: ${msg.code}: ${msg.message}`);
         if (msg.code === "rate_limited") this.hud.toast("Slow down, nobody can read that fast.");
@@ -178,7 +182,9 @@ export class Game {
   private onSnapshot(msg: SnapshotMsg): void {
     this.clock.observe(msg.server_time, performance.now() / 1000);
     for (const e of msg.entities) {
-      this.remotes.get(e.id)?.poses.push(msg.server_time, e);
+      const remote = this.remotes.get(e.id);
+      remote?.poses.push(msg.server_time, e);
+      remote?.avatar.setThinking(e.thinking);
     }
     this.objects = msg.objects;
   }

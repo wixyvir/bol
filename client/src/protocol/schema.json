@@ -1,5 +1,60 @@
 {
   "$defs": {
+    "BotDebugMsg": {
+      "additionalProperties": false,
+      "description": "A bot's mind laid bare, twice a second. Only sent when the server runs with\n``BOL_BOT_DEBUG``, because it gives secrets away.",
+      "properties": {
+        "type": {
+          "const": "bot_debug",
+          "default": "bot_debug",
+          "type": "string"
+        },
+        "bot_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "trigger": {
+          "description": "What the last thought was about",
+          "type": "string"
+        },
+        "thought": {
+          "type": "string"
+        },
+        "actions": {
+          "description": "Tool calls of the last thought, one per line",
+          "type": "string"
+        },
+        "latency_s": {
+          "description": "How long the last thought took",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "bot_id",
+        "name",
+        "secret",
+        "plan",
+        "thinking",
+        "trigger",
+        "thought",
+        "actions",
+        "latency_s"
+      ],
+      "title": "BotDebugMsg",
+      "type": "object"
+    },
     "ChatMsg": {
       "additionalProperties": false,
       "properties": {
@@ -132,12 +187,17 @@
         },
         "rotation": {
           "type": "number"
+        },
+        "thinking": {
+          "description": "A bot working out an answer to a human",
+          "type": "boolean"
         }
       },
       "required": [
         "id",
         "position",
-        "rotation"
+        "rotation",
+        "thinking"
       ],
       "title": "EntityState",
       "type": "object"
@@ -740,7 +800,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 2,
+          "default": 3,
           "type": "integer"
         },
         "room_id": {
@@ -794,7 +854,7 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v2. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v3. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
@@ -832,6 +892,7 @@
     "server": {
       "discriminator": {
         "mapping": {
+          "bot_debug": "#/$defs/BotDebugMsg",
           "chat": "#/$defs/ChatMsg",
           "correction": "#/$defs/CorrectionMsg",
           "error": "#/$defs/ErrorMsg",
@@ -872,6 +933,9 @@
         },
         {
           "$ref": "#/$defs/ChatMsg"
+        },
+        {
+          "$ref": "#/$defs/BotDebugMsg"
         },
         {
           "$ref": "#/$defs/ErrorMsg"

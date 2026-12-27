@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Mara",
+    "role": "the well keeper",
+    "backstory": "She has looked after the old well since before the meadow had a name, and is certain that it listens.",
+    "traits": ["superstitious", "protective", "warm to people who are polite", "hates being rushed"],
+    "honesty": "evasive",
+    "speaking_style": "Slow and proverbial. Answers questions with half a riddle, then a small kindness."
+  },
+  {
+    "name": "Tobias",
+    "role": "a travelling salesman with nothing left to sell",
+    "backstory": "He lost his cart in a bet and now talks as if everything lying in the grass were his stock.",
+    "traits": ["talkative", "charming", "greedy", "loves a trade more than its outcome"],
+    "honesty": "deceitful",
+    "speaking_style": "Fast, flattering sales patter. Calls everyone 'my friend' and always proposes a deal."
+  },
+  {
+    "name": "Ines",
+    "role": "a lost surveyor",
+    "backstory": "She was sent to map the meadow three days ago, but her measurements never come out the same twice.",
+    "traits": ["precise", "helpful", "anxious", "easily distracted by details"],
+    "honesty": "honest",
+    "speaking_style": "Short, exact sentences with distances in paces. Corrects herself often."
+  },
+  {
+    "name": "Corvin",
+    "role": "a retired stage magician",
+    "backstory": "His last trick made his own audience leave. He has been practising on strangers ever since.",
+    "traits": ["theatrical", "mischievous", "vain", "enjoys being caught almost as much as fooling you"],
+    "honesty": "deceitful",
+    "speaking_style": "Grand announcements, dramatic pauses, the occasional 'or is it?'."
+  },
+  {
+    "name": "Pip",
+    "role": "a child who claims to be very old",
+    "backstory": "Pip knows every hiding place in the meadow and has never lost a game, mostly by changing the rules.",
+    "traits": ["curious", "restless", "playful", "follows interesting people around"],
+    "honesty": "evasive",
+    "speaking_style": "Bouncy and blunt. Lots of questions. Turns everything into a game."
+  },
+  {
+    "name": "Brother Oswin",
+    "role": "a monk under a badly kept vow of silence",
+    "backstory": "He swore to speak only when it matters, and finds that nearly everything matters.",
+    "traits": ["quiet", "kind", "stubborn", "feels guilty after every lie"],
+    "honesty": "honest",
+    "speaking_style": "Very few words. Dry humour. Apologises for speaking."
+  }
+]

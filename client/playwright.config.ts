@@ -3,6 +3,9 @@ import { defineConfig } from "@playwright/test";
 // End-to-end tests run against the production setup: the Python server serving the built
 // client (run `npm run build` first). CI installs Chromium with `npx playwright install`.
 const port = Number(process.env.BOL_E2E_PORT ?? 8123);
+/** A second server whose rounds have bots, driven by tools/fake_llm.py. */
+export const botsPort = port + 1;
+const fakeLlmPort = port + 2;
 
 export default defineConfig({
   testDir: "e2e",
@@ -18,11 +21,36 @@ export default defineConfig({
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     },
   },
-  webServer: {
-    command: "uv run --project ../server bol-server",
-    url: `http://127.0.0.1:${port}/healthz`,
-    env: { BOL_PORT: String(port) },
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: "uv run --project ../server bol-server",
+      url: `http://127.0.0.1:${port}/healthz`,
+      // An empty key beats a real one in a developer's .env: no bots, no paid calls.
+      env: { BOL_PORT: String(port), LLM_API_KEY: "" },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "uv run --project ../server python ../tools/fake_llm.py",
+      url: `http://127.0.0.1:${fakeLlmPort}/healthz`,
+      env: { FAKE_LLM_PORT: String(fakeLlmPort) },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "uv run --project ../server bol-server",
+      url: `http://127.0.0.1:${botsPort}/healthz`,
+      env: {
+        BOL_PORT: String(botsPort),
+        BOL_BOT_COUNT: "3",
+        BOL_BOT_DEBUG: "true",
+        BOL_CHAT_RADIUS: "60", // so the test can talk to a bot wherever it wanders
+        LLM_BASE_URL: `http://127.0.0.1:${fakeLlmPort}/v1`,
+        LLM_API_KEY: "fake",
+        LLM_LOG_PATH: "",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+  ],
 });

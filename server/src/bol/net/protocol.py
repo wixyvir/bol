@@ -23,7 +23,7 @@ from bol.game.goals import GoalKind
 from bol.game.round import EndReason
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 
 class _Message(BaseModel):
@@ -150,6 +150,7 @@ class EntityState(_Message):
     id: str
     position: Vec3
     rotation: float
+    thinking: bool = Field(description="A bot working out an answer to a human")
 
 
 class ObjectState(_Message):
@@ -273,6 +274,22 @@ class ChatMsg(_Message):
     to: str | None
 
 
+class BotDebugMsg(_Message):
+    """A bot's mind laid bare, twice a second. Only sent when the server runs with
+    ``BOL_BOT_DEBUG``, because it gives secrets away."""
+
+    type: Literal["bot_debug"] = "bot_debug"
+    bot_id: str
+    name: str
+    secret: str
+    plan: str
+    thinking: bool
+    trigger: str = Field(description="What the last thought was about")
+    thought: str
+    actions: str = Field(description="Tool calls of the last thought, one per line")
+    latency_s: float = Field(description="How long the last thought took")
+
+
 ErrorCode = Literal[
     "room_not_found",
     "room_full",
@@ -302,6 +319,7 @@ ServerMessage = Annotated[
     | GoalMsg
     | InteractionMsg
     | ChatMsg
+    | BotDebugMsg
     | ErrorMsg,
     Field(discriminator="type"),
 ]

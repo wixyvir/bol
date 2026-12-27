@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
-from bol.config import REPO_ROOT, Settings
+from bol.config import REPO_ROOT, LLMSettings, Settings
 from bol.game.room import MovementRules, Room
 from bol.main import create_app
 from bol.net.protocol import ServerMessage
@@ -93,6 +94,7 @@ def settings(tmp_path: Path) -> Settings:
         client_dist_dir=tmp_path / "no-client",
         max_humans=2,
         tick_hz=20,
+        llm=LLMSettings(api_key=SecretStr("")),  # never the developer's own key
     )
 
 
