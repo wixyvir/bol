@@ -22,8 +22,10 @@ class Personality(BaseModel):
     honesty: Literal["honest", "evasive", "deceitful"]
     """How far they go for their secret: refuse to lie, dodge the question, or lie outright."""
     speaking_style: str
+    tie: str = ""
+    """What is between them and another character of the cast, in the second person."""
     motive: str = ""
-    """Why their secret matters to them, in the second person. Written characters have none."""
+    """Why their secret matters to them, in the second person. Written characters have neither."""
 
 
 @lru_cache

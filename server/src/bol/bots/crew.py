@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 DEBUG_EVERY_S = 0.5
 MAX_EARLIER = 30
+MAX_STORIES = 3
 CALM_CROWD = 4
 """With more bots than this, each one takes its own initiatives less often."""
 
@@ -66,6 +67,9 @@ class BotCrew:
         self._casting: asyncio.Task[None] | None = None
         self._earlier: list[str] = []
         """Characters of earlier rounds, as "name, role"."""
+        self._stories: list[str] = []
+        """Of earlier rounds, then of this one if it has one."""
+        self._story = ""
         self._rounds = 0
         self._last_step: float | None = None
         self._next_debug = 0.0
@@ -101,6 +105,7 @@ class BotCrew:
                 service.scene_description,
                 self._rng,
                 self._earlier,
+                self._stories,
                 service.casting_timeout_s,
                 {"round": self._round_id},
             )
@@ -110,6 +115,9 @@ class BotCrew:
         self._casting = None
         self._earlier += [f"{p.name}, {p.role}" for p in cast.personalities]
         del self._earlier[:-MAX_EARLIER]
+        self._story = cast.story
+        if cast.story:
+            self._stories = [*self._stories, cast.story][-MAX_STORIES:]
         if not cast.invented and room.host_id is not None:
             room.players[room.host_id].outbox.send(
                 ErrorMsg(code="no_new_characters", message="the model invented no characters")
@@ -140,7 +148,12 @@ class BotCrew:
     def start(self) -> None:
         self._last_step = None
         for bot in self._bots:
-            bot.start(self._secrets[bot.player.id], self._service.scene_description, self._round_id)
+            bot.start(
+                self._secrets[bot.player.id],
+                self._service.scene_description,
+                self._round_id,
+                self._story,
+            )
 
     def step(self) -> None:
         now = self._room.clock()

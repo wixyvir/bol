@@ -51,10 +51,17 @@ def lost_thread(language: Language) -> str:
     return _LOST_THREAD[language]
 
 
-def _context(theme: RoomTheme) -> str:
-    if not theme.context:
+def _story(theme: RoomTheme, story: str) -> str:
+    parts = [p for p in (theme.context, story) if p]
+    if not parts:
         return ""
-    return f"The story of this game, which everyone here knows: {theme.context}"
+    return (
+        "# The story\nEveryone here knows this and is caught up in it, you too:\n"
+        + "\n".join(parts)
+        + "\nIt is on your mind: it colours what you talk about, ask and do. Speak of it from your"
+        "\nown side, a piece at a time, never as a summary. If the world below does not fit it, the"
+        "\nstory is right.\n"
+    )
 
 
 @lru_cache
@@ -64,7 +71,7 @@ def _tones() -> dict[str, str]:
 
 @lru_cache
 def sparks() -> tuple[str, ...]:
-    """Random words that push each new character somewhere else."""
+    """Random words that push each story without a context somewhere else."""
     return tuple(json.loads((files(__name__) / "sparks.json").read_text(encoding="utf-8")))
 
 
@@ -79,16 +86,18 @@ def system_prompt(
     scene: str,
     theme: RoomTheme,
     tones: Sequence[Tone],
+    story: str = "",
 ) -> str:
     """``name`` is the bot's name in the room, which may differ from the character's."""
     return _template("system.md").substitute(
         name=name,
         role=personality.role,
         backstory=personality.backstory,
+        tie=personality.tie,
         traits=", ".join(personality.traits),
         speaking_style=personality.speaking_style,
+        story=_story(theme, story),
         scene=scene,
-        context=_context(theme),
         language=_LANGUAGES[theme.language],
         mood=f"The mood of this game, in what you say and do:\n{mood(tones)}" if tones else "",
         counter_goal=goal.text,
@@ -98,14 +107,34 @@ def system_prompt(
 
 
 def casting_prompt(
-    scene: str, theme: RoomTheme, tones: Sequence[Tone], avoid: Collection[str]
+    scene: str,
+    theme: RoomTheme,
+    tones: Sequence[Tone],
+    inspirations: Sequence[str] = (),
+    avoid: Collection[str] = (),
+    earlier_stories: Collection[str] = (),
 ) -> str:
-    """Asks for a new cast. ``avoid`` lists the characters of earlier rounds."""
+    """Asks for a story and its cast. The context decides what the story is about; without one,
+    ``inspirations`` do. ``avoid`` and ``earlier_stories`` come from earlier rounds."""
+    if theme.context:
+        source = (
+            "The host of this game wrote this. It is the subject, and everything you invent must\n"
+            f"grow out of it:\n{theme.context}"
+        )
+    else:
+        source = (
+            "Nothing is given: invent it, for this stage and this mood. Use some of these words\n"
+            f"as inspiration: {', '.join(inspirations)}."
+        )
     return _template("casting.md").substitute(
+        source=source,
         scene=scene,
-        context=_context(theme),
         language=_LANGUAGES[theme.language],
-        mood=mood(tones) or "Whatever suits the place.",
+        mood=mood(tones) or "Whatever suits the story.",
+        earlier_stories="These were told in earlier games. Find another angle or another day:\n"
+        + "\n".join(f"- {s}" for s in earlier_stories)
+        if earlier_stories
+        else "",
         avoid="- They were in earlier games. Invent others, unlike them: " + "; ".join(avoid) + "."
         if avoid
         else "",

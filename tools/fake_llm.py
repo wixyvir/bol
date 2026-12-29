@@ -42,12 +42,13 @@ def invent(brief: str, rng: random.Random) -> list[tuple[str, dict[str, Any]]]:
             "backstory": f"{name} came out of a random number generator.",
             "traits": ["random"],
             "honesty": rng.choice(["honest", "evasive", "deceitful"]),
+            "tie": f"You owe {names[n - 1]} a coin.",
             "speaking_style": "In set phrases.",
             "motive": "You were told to.",
         }
-        for number, name in zip(numbers, names, strict=True)
+        for n, (number, name) in enumerate(zip(numbers, names, strict=True))
     ]
-    return [("cast", {"characters": characters})]
+    return [("cast", {"story": "The dice have been rolled.", "characters": characters})]
 
 
 def decide(situation: str, rng: random.Random) -> list[tuple[str, dict[str, Any]]]:

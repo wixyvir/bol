@@ -135,7 +135,9 @@ class Bot:
 
     # ------------------------------------------------------------------ round
 
-    def start(self, goal: CounterGoal, scene_description: str, round_id: str) -> None:
+    def start(
+        self, goal: CounterGoal, scene_description: str, round_id: str, story: str = ""
+    ) -> None:
         self._goal = goal
         self._system = system_prompt(
             self.personality,
@@ -144,6 +146,7 @@ class Bot:
             scene_description,
             self._room.theme,
             self._room.settings.tones,
+            story,
         )
         self._tags = {"round": round_id, "bot": self.player.name}
         self._senses.look()

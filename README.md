@@ -188,8 +188,9 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
   the tab keeps a secret token from `welcome` and sends it in `join`. The round waits 30 seconds
   for a searcher who left before it can end without them. If the player you were looking for
   leaves, you get a new goal.
-- When the host starts, goals are dealt and one model call invents all characters; then the bots
-  join and the timer starts. Each guards a secret: something a human is looking for, a decoy, or
+- When the host starts, goals are dealt and one model call invents a story from the context, then
+  characters who each have a part in it and a tie to another; then the bots join and the timer
+  starts. Each guards a secret: something a human is looking for, a decoy, or
   an aim of its own. They are never told what players look for.
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
   model only when something happens. A human who talks to a bot stops it and goes before every

@@ -147,8 +147,11 @@ three answers the player can pick instead of typing.
 - Output per bot: name, backstory, traits (including honesty), speaking style, and its counter-goal phrased in character.
 
 As built in milestone 4 (`bots/casting.py`): goals are dealt when the host starts, characters are
-written for the counter-goals, then the bots join and the timer starts. The server draws each bot's
-honesty and a random inspiration word, and lists the room's earlier characters as ones to avoid,
+written for the counter-goals, then the bots join and the timer starts. The call first writes a
+shared story that every bot knows: what happened, what is at stake, what divides people. It grows
+out of the room's Context, or out of random words when there is none; the scene is only its stage
+and the moods its tone. Each character then gets a part in it and a tie to another one. The server
+draws each bot's honesty, and lists the room's earlier stories and characters as ones to avoid,
 because a model left alone keeps writing the same few. A character that fails validation is
 replaced by a hand-written one; if the whole call fails or takes over 60 s, the round starts with a
 hand-written cast. Bots with nothing to guard get an aim of their own, such as gossiping or bringing

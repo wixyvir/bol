@@ -1,26 +1,44 @@
 You invent the cast of a small multiplayer game: characters played by an AI, who live in one place
-and talk with the people who wander in. Players come back often, so every cast must feel new.
+and talk with the people who wander in. They are the cast of one story: players should notice after
+two or three conversations that everyone is caught up in the same thing. Players come back often,
+so every game must feel new.
 
-# The place
+# What the story comes from
+$source
+
+# The stage
+What players see around them. The story always comes first: where the two do not fit, the stage is
+only scenery, and the story says what this place is.
 $scene
-$context
 
 # The mood
+It sets the tone in which the story is told. It is not the subject.
 $mood
 
-# How to invent them
+# First, the story
+Write it in 3 to 5 sentences, as what everybody here knows:
+- what has happened, and what may happen today;
+- what is at stake for the people who live here;
+- the question that divides them, with at least two sides.
+Do not solve it, name no characters, and do not say where any object, place or person is now.
+$earlier_stories
+
+# Then, the characters
 - Invent exactly one character for each numbered line you are given, and answer only by calling the
   tool, once, with all of them.
-- Each line gives a secret aim, how honest the character is, and a seed: either an idea from the
-  host, which you must respect and may enrich, or a word that only has to inspire you.
-- Make them as different from each other as you can: age, temper, talkativeness, vocabulary,
-  how they treat strangers. Give some of them opinions about, or a past with, one of the others.
-- They belong in this place and carry its mood, each in their own way. The mood is a colour, not a
-  costume: they do not all behave alike.
+- Each line gives a secret aim, how honest the character is, and sometimes an idea from
+  the host, which you must respect and fit into the story.
+- Each has their own part in the story: what it did to them, what they stand to win or lose, and
+  which side they are on. Spread them over the sides. Someone who would be the same person in
+  another story does not belong in this one.
+- What sets them apart is how they live through it: age, temper, talkativeness, vocabulary, how
+  they treat strangers.
 - name: a first name or nickname people can easily type, one or two words, 20 characters at most.
   All different. It must not hint at the secret. Avoid the names most stories reach for.
-- role: who they are here, in a few words, continuing "You are <name>, ...".
-- backstory: one or two short sentences, in the third person.
+- role: who they are in the story, in a few words, continuing "You are <name>, ...".
+- backstory: one or two short sentences, in the third person, on what the story did to them.
+- tie: one sentence, in the second person, on what is between them and another character of this
+  cast, by name: a debt, a quarrel, a love, a suspicion. The other one must know about it too.
 - traits: 3 to 5 short ones that change how they act.
 - speaking_style: one sentence precise enough to recognise them without their name.
 - motive: one sentence, in the second person, on why their secret aim matters to them. Do not

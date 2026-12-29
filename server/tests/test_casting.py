@@ -36,8 +36,8 @@ def character(number: int, name: str, **changes: Any) -> dict[str, Any]:
     } | changes
 
 
-def cast_call(*characters: object) -> ToolCall:
-    return ToolCall("cast", json.dumps({"characters": characters}))
+def cast_call(*characters: object, story: object = "The bridge is out.") -> ToolCall:
+    return ToolCall("cast", json.dumps({"story": story, "characters": characters}))
 
 
 async def invent(
@@ -118,12 +118,46 @@ async def test_what_the_model_is_told() -> None:
     assert "Scary. " in request.system and "Romantic. " not in request.system
     assert "Everyone missed the last train." in request.system
     assert "in French" in request.system
+    assert "inspiration" not in request.system, "the context alone decides"
+    subject, stage, tone = (
+        request.system.index(s) for s in ("Everyone missed", "A test floor.", "Scary. ")
+    )
+    assert subject < stage < tone
     assert "Mara, the well keeper" in request.system
     lines = request.user.splitlines()
     assert [line[:2] for line in lines] == ["1.", "2.", "3."]
     assert all(s.text in line for s, line in zip(SECRETS, lines, strict=True))
     assert request.user.count(r'Idea from the host: "a \"pirate\""') == 1
-    assert request.user.count("Inspiration: ") == 2
+
+
+async def test_without_a_context_random_words_start_the_story() -> None:
+    prompts = {(await invent(None))[2].castings[0].system for _ in range(2)}
+    assert len(prompts) == 1, "drawn from the room's own dice"
+    assert "as inspiration: " in prompts.pop()
+
+
+async def test_everyone_shares_the_story_and_knows_their_tie() -> None:
+    s = Stage(bots=3)
+    s.llm.cast = cast_call(
+        character(1, "Al", tie="You suspect Bo."),
+        character(2, "Bo", tie="You miss Zed."),  # who is not in this cast
+        character(3, "Cy", tie=7),
+    )
+    s.room.theme = RoomTheme("en", "A valley cut off from the world.")
+    await s.start()
+    systems = {b.player.name: b._system for b in s.bots}  # pyright: ignore[reportPrivateUsage]
+    assert systems.keys() == {"Al", "Bo", "Cy"}
+    for system in systems.values():
+        assert "A valley cut off from the world.\nThe bridge is out." in system
+        assert "Zed" not in system
+    assert "You suspect Bo." in systems["Al"]
+
+    s.clock.advance(s.room.round.duration_s)
+    s.room.step()
+    s.llm.cast = cast_call(*(character(n, f"N{n}") for n in (1, 2, 3)), story=None)
+    await s.start()
+    assert "- The bridge is out." in s.llm.castings[-1].system, "not the same story again"
+    assert all("The bridge" not in b._system for b in s.bots)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_every_tone_and_language_is_covered() -> None:

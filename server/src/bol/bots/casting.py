@@ -1,5 +1,6 @@
-"""Invents the cast of a round: one call to the model writes all characters at once, so they
-differ from each other. Whatever goes wrong, every slot gets a character: written ones step in.
+"""Invents the cast of a round: one call to the model writes a shared story, then all characters
+from it, so they belong together and differ from each other. Whatever goes wrong, every slot gets
+a character: written ones step in.
 """
 
 import json
@@ -23,8 +24,10 @@ log = logging.getLogger(__name__)
 TOOL_NAME = "cast"
 Honesty = Literal["honest", "evasive", "deceitful"]
 
-TOKENS_BASE = 1500
-TOKENS_PER_CHARACTER = 350
+TOKENS_BASE = 1800
+TOKENS_PER_CHARACTER = 400
+MAX_STORY_CHARS = 1000
+INSPIRATIONS = 3
 PRIORITY = 0
 """As urgent as an answer to a human: a whole room is waiting."""
 
@@ -35,6 +38,8 @@ class Cast:
     """One per secret, in the same order."""
     invented: int
     """How many are new; the others are written ones."""
+    story: str = ""
+    """What they are all caught up in, besides the room's context."""
 
 
 class _Character(BaseModel):
@@ -48,6 +53,7 @@ class _Character(BaseModel):
     backstory: str
     traits: list[str]
     honesty: Honesty
+    tie: str = Field(default="", description="What is between them and another character")
     speaking_style: str
     motive: str
 
@@ -64,6 +70,12 @@ class _Character(BaseModel):
             raise ValueError("must not be empty")
         return text[:400]
 
+    @field_validator("tie", mode="before")
+    @classmethod
+    def _optional(cls, v: object) -> str:
+        """A bonus: without a usable one, the character still plays."""
+        return " ".join(v.split())[:400] if isinstance(v, str) else ""
+
     @field_validator("traits")
     @classmethod
     def _few(cls, v: list[str]) -> list[str]:
@@ -76,15 +88,22 @@ def _tool() -> Mapping[str, Any]:
     character.pop("title", None)
     for prop in character["properties"].values():
         prop.pop("title", None)
+    character["required"].append("tie")  # asked for, but not insisted on
     return {
         "type": "function",
         "function": {
             "name": TOOL_NAME,
-            "description": "Hand in the whole cast.",
+            "description": "Hand in the story and its whole cast.",
             "parameters": {
                 "type": "object",
-                "properties": {"characters": {"type": "array", "items": character}},
-                "required": ["characters"],
+                "properties": {
+                    "story": {
+                        "type": "string",
+                        "description": "What everybody here knows, in 3 to 5 sentences",
+                    },
+                    "characters": {"type": "array", "items": character},
+                },
+                "required": ["story", "characters"],
             },
         },
     }
@@ -101,12 +120,15 @@ async def invent_cast(
     scene: str,
     rng: random.Random,
     avoid: Collection[str] = (),
+    earlier_stories: Collection[str] = (),
     timeout_s: float = 60.0,
     tags: Mapping[str, str] | None = None,
 ) -> Cast:
     """A character for each secret. ``avoid`` lists earlier characters, as "name, role"."""
     request = LLMRequest(
-        system=casting_prompt(scene, theme, settings.tones, avoid),
+        system=casting_prompt(
+            scene, theme, settings.tones, rng.sample(sparks(), INSPIRATIONS), avoid, earlier_stories
+        ),
         user=_brief(secrets, settings.characters, rng),
         tools=(TOOL,),
         tags={**(tags or {}), "trigger": "casting"},
@@ -114,8 +136,9 @@ async def invent_cast(
         timeout_s=timeout_s,
     )
     found: dict[int, Personality] = {}
+    story = ""
     try:
-        found = _read(await scheduler.complete(request, PRIORITY), len(secrets))
+        story, found = _read(await scheduler.complete(request, PRIORITY), len(secrets))
     except LLMError as e:
         log.warning("no new characters from the model: %s", e)
     missing = [n for n in range(len(secrets)) if n not in found]
@@ -123,35 +146,43 @@ async def invent_cast(
         log.warning("%d of %d characters are written ones", len(missing), len(secrets))
         names = [p.name for p in found.values()] + [a.split(",")[0] for a in avoid]
         spare = pick_personalities(len(missing), rng, names)
-        return Cast(
-            [found[n] if n in found else spare.pop() for n in range(len(secrets))], len(found)
-        )
-    return Cast([found[n] for n in range(len(secrets))], len(found))
+        found |= {n: spare.pop() for n in missing}
+    everyone = [found[n] for n in range(len(secrets))]
+    return Cast(
+        [_with_known_tie(p, everyone) for p in everyone], len(everyone) - len(missing), story
+    )
+
+
+def _with_known_tie(personality: Personality, everyone: Sequence[Personality]) -> Personality:
+    """Forget a tie to someone who did not make it into the cast."""
+    others = [p.name.casefold() for p in everyone if p is not personality]
+    if any(name in personality.tie.casefold() for name in others):
+        return personality
+    return personality.model_copy(update={"tie": ""})
 
 
 def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Random) -> str:
-    """The numbered lines. Honesty and seeds are drawn here: left alone, models keep writing the
-    same few characters."""
+    """The numbered lines. Honesty is drawn here: left alone, models keep writing the same few
+    characters."""
     honesty: list[Honesty] = []
     while len(honesty) < len(secrets):
         honesty += rng.sample(get_args(Honesty), 3)
-    words = rng.sample(sparks(), len(secrets))
     # Ideas go to random slots, so the host cannot tell what their own characters hide.
     slots = rng.sample(range(len(secrets)), min(len(ideas), len(secrets)))
     idea_for = dict(zip(slots, ideas, strict=False))
     lines: list[str] = []
     for n, secret in enumerate(secrets):
         if n in idea_for:
-            seed = f"Idea from the host: {json.dumps(idea_for[n], ensure_ascii=False)}"
+            idea = f"Idea from the host: {json.dumps(idea_for[n], ensure_ascii=False)}. "
             honest = "whatever suits the idea"
         else:
-            seed, honest = f"Inspiration: {words[n]}", honesty[n]
-        lines.append(f"{n + 1}. {seed}. Honesty: {honest}. Secret aim: {secret.text}")
+            idea, honest = "", honesty[n]
+        lines.append(f"{n + 1}. {idea}Honesty: {honest}. Secret aim: {secret.text}")
     return "\n".join(lines)
 
 
-def _read(reply: LLMReply, count: int) -> dict[int, Personality]:
-    """Characters by slot. Unusable ones are left out, not the whole cast with them."""
+def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality]]:
+    """The story, and characters by slot. Unusable ones are left out, not the whole cast."""
     call = next((c for c in reply.tool_calls if c.name == TOOL_NAME), None)
     if call is None:
         raise LLMError("the answer contains no cast")
@@ -160,8 +191,10 @@ def _read(reply: LLMReply, count: int) -> dict[int, Personality]:
     except ValueError as e:
         raise LLMError("the cast is not valid JSON") from e
     entries: object = None
+    story: object = None
     if isinstance(arguments, dict):
-        entries = cast(dict[str, Any], arguments).get("characters")
+        fields = cast(dict[str, Any], arguments)
+        entries, story = fields.get("characters"), fields.get("story")
     if not isinstance(entries, list):
         raise LLMError("the cast has no characters")
     found: dict[int, Personality] = {}
@@ -181,4 +214,4 @@ def _read(reply: LLMReply, count: int) -> dict[int, Personality]:
         names.add(personality.name.casefold())
     if not found:
         raise LLMError("no character in the cast is usable")
-    return found
+    return " ".join(story.split())[:MAX_STORY_CHARS] if isinstance(story, str) else "", found
