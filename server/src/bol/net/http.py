@@ -46,5 +46,5 @@ async def get_room(request: Request, room_id: str) -> RoomStatus:
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "room not found")
     return RoomStatus(
-        room_id=room.id, humans=len(room), max_humans=room.max_humans, round_state=room.state
+        room_id=room.id, humans=len(room.humans), max_humans=room.max_humans, round_state=room.state
     )

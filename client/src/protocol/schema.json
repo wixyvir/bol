@@ -1,5 +1,60 @@
 {
   "$defs": {
+    "BotDebugMsg": {
+      "additionalProperties": false,
+      "description": "A bot's mind laid bare, twice a second. Only sent when the server runs with\n``BOL_BOT_DEBUG``, because it gives secrets away.",
+      "properties": {
+        "type": {
+          "const": "bot_debug",
+          "default": "bot_debug",
+          "type": "string"
+        },
+        "bot_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "trigger": {
+          "description": "What the last thought was about",
+          "type": "string"
+        },
+        "thought": {
+          "type": "string"
+        },
+        "actions": {
+          "description": "Tool calls of the last thought, one per line",
+          "type": "string"
+        },
+        "latency_s": {
+          "description": "How long the last thought took",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "bot_id",
+        "name",
+        "secret",
+        "plan",
+        "thinking",
+        "trigger",
+        "thought",
+        "actions",
+        "latency_s"
+      ],
+      "title": "BotDebugMsg",
+      "type": "object"
+    },
     "ChatMsg": {
       "additionalProperties": false,
       "properties": {
@@ -26,6 +81,14 @@
               "type": "null"
             }
           ]
+        },
+        "suggestions": {
+          "default": [],
+          "description": "Replies to offer. Only sent to the player a bot talks to",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -33,7 +96,8 @@
         "speaker_id",
         "speaker_name",
         "text",
-        "to"
+        "to",
+        "suggestions"
       ],
       "title": "ChatMsg",
       "type": "object"
@@ -132,12 +196,17 @@
         },
         "rotation": {
           "type": "number"
+        },
+        "thinking": {
+          "description": "A bot working out an answer to a human",
+          "type": "boolean"
         }
       },
       "required": [
         "id",
         "position",
-        "rotation"
+        "rotation",
+        "thinking"
       ],
       "title": "EntityState",
       "type": "object"
@@ -730,6 +799,26 @@
       "title": "StartMsg",
       "type": "object"
     },
+    "TypingMsg": {
+      "additionalProperties": false,
+      "description": "The player is writing a chat message. Repeated every few seconds while they are, since it\nexpires on its own; bots nearby wait for them.",
+      "properties": {
+        "type": {
+          "const": "typing",
+          "default": "typing",
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "active"
+      ],
+      "title": "TypingMsg",
+      "type": "object"
+    },
     "WelcomeMsg": {
       "additionalProperties": false,
       "description": "Sent once after a successful ``join``.",
@@ -740,7 +829,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 2,
+          "default": 4,
           "type": "integer"
         },
         "room_id": {
@@ -794,7 +883,7 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v2. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v4. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
@@ -804,7 +893,8 @@
           "join": "#/$defs/JoinMsg",
           "move": "#/$defs/MoveMsg",
           "say": "#/$defs/SayMsg",
-          "start": "#/$defs/StartMsg"
+          "start": "#/$defs/StartMsg",
+          "typing": "#/$defs/TypingMsg"
         },
         "propertyName": "type"
       },
@@ -826,12 +916,16 @@
         },
         {
           "$ref": "#/$defs/SayMsg"
+        },
+        {
+          "$ref": "#/$defs/TypingMsg"
         }
       ]
     },
     "server": {
       "discriminator": {
         "mapping": {
+          "bot_debug": "#/$defs/BotDebugMsg",
           "chat": "#/$defs/ChatMsg",
           "correction": "#/$defs/CorrectionMsg",
           "error": "#/$defs/ErrorMsg",
@@ -872,6 +966,9 @@
         },
         {
           "$ref": "#/$defs/ChatMsg"
+        },
+        {
+          "$ref": "#/$defs/BotDebugMsg"
         },
         {
           "$ref": "#/$defs/ErrorMsg"

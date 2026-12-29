@@ -8,7 +8,9 @@ function colorFor(id: string): THREE.Color {
   return new THREE.Color().setHSL((h % 360) / 360, 0.55, 0.55);
 }
 
-const BUBBLE_MS = 6000;
+/** Bubbles stay long enough to be read: a base time plus some for every character. */
+const BUBBLE_MS = 4000;
+const BUBBLE_MS_PER_CHAR = 80;
 
 /** Low-poly avatar: body, head, a nose showing which way it faces, and a name tag. */
 export class Avatar {
@@ -16,6 +18,7 @@ export class Avatar {
   private readonly label: HTMLDivElement;
   private readonly tag: CSS2DObject;
   private readonly bubble = document.createElement("div");
+  private thinking = false;
   private bubbleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: string, name: string, opts: { isSelf?: boolean; isBot?: boolean } = {}) {
@@ -65,9 +68,24 @@ export class Avatar {
 
   say(text: string): void {
     this.bubble.textContent = text;
+    this.bubble.classList.remove("thinking");
     this.bubble.hidden = false;
     clearTimeout(this.bubbleTimer);
-    this.bubbleTimer = setTimeout(() => (this.bubble.hidden = true), BUBBLE_MS);
+    this.bubbleTimer = setTimeout(() => (this.bubble.hidden = true), BUBBLE_MS + text.length * BUBBLE_MS_PER_CHAR);
+  }
+
+  /** Dots while a bot works out its answer, replaced by what it says. */
+  setThinking(thinking: boolean): void {
+    if (thinking === this.thinking) return; // called on every snapshot
+    this.thinking = thinking;
+    if (thinking) {
+      clearTimeout(this.bubbleTimer);
+      this.bubble.textContent = "…";
+      this.bubble.classList.add("thinking");
+      this.bubble.hidden = false;
+    } else if (this.bubble.classList.contains("thinking")) {
+      this.bubble.hidden = true;
+    }
   }
 
   setNameVisible(visible: boolean): void {

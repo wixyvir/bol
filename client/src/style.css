@@ -43,11 +43,24 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .toasts { position: absolute; top: 110px; left: 50%; transform: translateX(-50%); display: grid; gap: 0.4rem; justify-items: center; }
 .toast { background: rgb(29 42 31 / 0.85); color: white; padding: 0.4rem 0.9rem; border-radius: 8px; }
 
-.card.chat { bottom: 70px; left: 12px; width: min(20rem, 40vw); display: grid; gap: 0.4rem; }
+.talk { position: absolute; bottom: 70px; left: 12px; width: min(20rem, 40vw); display: grid; gap: 0.5rem; }
+.card.chat { position: static; display: grid; gap: 0.4rem; }
+.replies { pointer-events: auto; display: grid; gap: 0.3rem; justify-items: start; }
+.replies p { margin: 0; color: white; font-size: 0.8rem; font-weight: 600; text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
+.replies button { text-align: left; padding: 0.35rem 0.7rem; font-size: 0.85rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
+.replies kbd { font: inherit; font-weight: 700; margin-right: 0.5rem; opacity: 0.75; }
 .chat-log { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; overflow-wrap: anywhere; display: grid; gap: 0.15rem; }
 .chat-log .self strong { color: #3b6e2a; }
 .chat input { width: 100%; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 6px; }
 .bubble { background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
+.bubble.thinking { color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }
+@keyframes thinking { from { opacity: 0.45; } to { opacity: 1; } }
+
+.card.debug { top: 12px; right: 12px; width: min(20rem, 30vw); max-height: calc(100vh - 24px); overflow-y: auto; font-size: 0.75rem; display: grid; gap: 0.6rem; background: rgb(24 30 26 / 0.85); color: #e6efe4; }
+.debug h2 { margin: 0; font-size: 0.85rem; }
+.debug dl { margin: 0.2rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.5rem; }
+.debug dt { color: #9fb59a; }
+.debug dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 
 .podium h2 { font-size: 0.95rem; margin: 1rem 0 0.3rem; }
 .podium ol, .podium ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }

@@ -23,7 +23,7 @@ from bol.game.goals import GoalKind
 from bol.game.round import EndReason
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 4
 
 
 class _Message(BaseModel):
@@ -131,7 +131,15 @@ class SayMsg(_Message):
     )
 
 
-AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg
+class TypingMsg(_Message):
+    """The player is writing a chat message. Repeated every few seconds while they are, since it
+    expires on its own; bots nearby wait for them."""
+
+    type: Literal["typing"] = "typing"
+    active: bool
+
+
+AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg
 ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
 client_message_adapter: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
 
@@ -150,6 +158,7 @@ class EntityState(_Message):
     id: str
     position: Vec3
     rotation: float
+    thinking: bool = Field(description="A bot working out an answer to a human")
 
 
 class ObjectState(_Message):
@@ -271,6 +280,25 @@ class ChatMsg(_Message):
     speaker_name: str
     text: str
     to: str | None
+    suggestions: list[str] = Field(
+        default=[], description="Replies to offer. Only sent to the player a bot talks to"
+    )
+
+
+class BotDebugMsg(_Message):
+    """A bot's mind laid bare, twice a second. Only sent when the server runs with
+    ``BOL_BOT_DEBUG``, because it gives secrets away."""
+
+    type: Literal["bot_debug"] = "bot_debug"
+    bot_id: str
+    name: str
+    secret: str
+    plan: str
+    thinking: bool
+    trigger: str = Field(description="What the last thought was about")
+    thought: str
+    actions: str = Field(description="Tool calls of the last thought, one per line")
+    latency_s: float = Field(description="How long the last thought took")
 
 
 ErrorCode = Literal[
@@ -302,6 +330,7 @@ ServerMessage = Annotated[
     | GoalMsg
     | InteractionMsg
     | ChatMsg
+    | BotDebugMsg
     | ErrorMsg,
     Field(discriminator="type"),
 ]

@@ -7,22 +7,27 @@ mislead or lie.
 - Product requirements: [docs/prd.md](docs/prd.md)
 - Technical architecture and milestones: [docs/architecture.md](docs/architecture.md)
 
-**Status: milestone 2, game loop.** Players join from a shared link, get a secret goal each,
+**Status: milestone 3, first bots.** Players join from a shared link, get a secret goal each,
 carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
-Bots come in milestones 3 and 4.
+Three bots with hand-written personalities live in the scene, each with a secret of its own.
+Generated personalities and up to 10 bots come in milestone 4.
 
 ## Layout
 
 ```
-server/          Python 3.12, FastAPI + asyncio: rooms, game logic (later: bots)
+server/          Python 3.12, FastAPI + asyncio: rooms, game logic, bots
   src/bol/net/     WebSocket endpoint, HTTP API, protocol models (Pydantic)
   src/bol/game/    rooms, room registry, rounds, goals
-  src/bol/world/   scene manifest and walkable grid
+  src/bol/world/   scene manifest, walkable grid, pathfinding
+  src/bol/bots/    bots: body, mind, senses, secrets, personalities, prompts
+  src/bol/llm/     OpenAI-compatible client, call scheduler, call log
   tests/
 client/          TypeScript + Three.js, built with Vite
   src/protocol/    types generated from the server's Pydantic models
-assets/          scene.glb (rendered) and scene.json (manifest read by server and client)
-tools/           scene build scripts, protocol schema export
+assets/          scene.glb (rendered), scene.json (manifest read by server and client) and
+                 scene.md (description for the bots)
+tools/           scene build scripts, protocol schema export, fake language model,
+                 round simulation
 docs/            PRD and architecture
 ```
 
@@ -51,16 +56,51 @@ browser window (or send it to a friend on your network) and start the round.
 | Mouse | Look around, after a click on the scene; Esc frees it, the wheel zooms |
 | E | Interact: pick up, hand over, or complete your goal |
 | F | Drop what you carry |
-| Enter | Chat with players nearby |
+| Enter | Chat with players nearby; bots wait while you type |
+| 1 to 3 | Pick a reply suggested by a bot (or click it) |
 
 To run everything from the Python server alone, as in production, build the client once with
 `npm run build`: the server then serves `client/dist` on http://localhost:8000.
+
+### Bots
+
+Bots need a language model behind an OpenAI-compatible API; without `LLM_API_KEY`, rounds are
+played without bots. Put the key in `server/.env` (never commit it):
+
+```bash
+LLM_API_KEY=your-mistral-key
+```
+
+The default is Mistral Large 4 with low reasoning effort. For another provider or a local model,
+also set `LLM_BASE_URL` and `LLM_MODEL`, and `LLM_REASONING_EFFORT=` (empty) if it does not know
+that parameter. Expect 10 to 20 calls a minute with 3 bots: `tools/simulate_round.py` measures it
+on a simulated round with the stand-in below.
+
+No key at hand? A stand-in that answers by dice roll shows bots moving and talking, without sense:
+
+```bash
+uv run --project server python tools/fake_llm.py
+# in another terminal, from server/
+LLM_BASE_URL=http://127.0.0.1:8009/v1 LLM_API_KEY=fake uv run bol-server
+```
+
+If bots are too hasty or too slow for your group, `BOL_BOT_PACE` stretches their pauses: 2 is twice
+as calm, 0.5 twice as lively.
+
+To tune bots, `BOL_BOT_DEBUG=true` shows what each one hides, plans and thinks on every player's
+screen, and `LLM_LOG_PATH=bots.sqlite` records every prompt, answer, latency and token count. The
+log contains what players say near bots, so tell them, and delete it when you are done: nothing
+expires on its own. Only the account running the server can read it. Personalities are in
+`server/src/bol/bots/personalities.json`, prompts in `server/src/bol/bots/prompts/`.
 
 ### Docker
 
 ```bash
 docker build -t bol .
-docker run --rm -p 8000:8000 bol
+docker run --rm -p 8000:8000 bol                          # without bots
+docker run --rm -p 8000:8000 --env-file server/.env bol   # with bots
+docker run --rm -p 8000:8000 --env-file server/.env \
+  -v bol-data:/data -e LLM_LOG_PATH=/data/bots.sqlite bol  # and with their call log
 ```
 
 In production put the container behind a TLS proxy; see [Caddyfile.example](Caddyfile.example).
@@ -77,7 +117,7 @@ uv run pytest
 
 cd ../client
 npm run typecheck && npm test && npm run build
-npm run e2e   # full rounds with two players in headless Chromium against the built client
+npm run e2e   # full rounds in headless Chromium against the built client, bots on a fake model
 ```
 
 CI runs all of the above on every pull request.
@@ -137,4 +177,17 @@ uv run --project server --group tools python tools/build_scene.py
   the tab keeps a secret token from `welcome` and sends it in `join`. The round waits 30 seconds
   for a searcher who left before it can end without them. If the player you were looking for
   leaves, you get a new goal.
+- Bots join when a round starts, a random cast each time. Each guards a secret: something a
+  human is looking for, or a decoy. They are never told what players look for.
+- A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
+  model only when something happens. A human who talks to a bot stops it and goes before every
+  other call. You talk to a bot by standing next to it or saying its name.
+- Bots take turns. One that wants to speak waits until the players who would hear it have had time
+  to read the last line, are not typing, and are not talking with another bot. It drops the line
+  after 30 seconds. A bot that talks to you stays put, with time for you to read and reply.
+- Bots suggest up to 3 replies with what they say. They come from the same model call and only go
+  to the player concerned.
+- Bots see 15 m and remember where they last saw things; they know where objects lie at the start.
+  They walk slower than players, and must put an object down after 45 seconds, since
+  nobody can take it from them.
 - Empty rooms survive 2 minutes (so a refresh keeps the room), then are closed.

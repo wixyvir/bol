@@ -3,6 +3,7 @@
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -10,15 +11,20 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from bol import __version__
+from bol.bots.crew import BotService
 from bol.config import Settings, get_settings
 from bol.game.manager import RoomManager
+from bol.llm.client import LLM, OpenAILLM
+from bol.llm.log import CallLog
+from bol.llm.scheduler import LLMScheduler
 from bol.net import http, ws
-from bol.world.scene import load_manifest
+from bol.world.scene import SceneManifest, load_manifest
 
 log = logging.getLogger("bol")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, llm: LLM | None = None) -> FastAPI:
+    """``llm`` replaces the configured language model, for tests."""
     settings = settings or get_settings()
     scene_glb = settings.assets_dir / "scene.glb"
     scene_json = settings.assets_dir / "scene.json"
@@ -26,13 +32,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        rooms = RoomManager(settings, scene)
+        bots = _bot_service(settings, scene, llm)
+        rooms = RoomManager(settings, scene, bots=bots)
         app.state.rooms = rooms
         app.state.settings = settings
         rooms.start()
         log.info("BOL %s ready, scene %r", __version__, scene.name)
         yield
         await rooms.shutdown()
+        if bots is not None:
+            await bots.aclose()
 
     app = FastAPI(title="BOL", version=__version__, lifespan=lifespan)
     app.include_router(http.router)
@@ -48,6 +57,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     _mount_client(app, settings)
     return app
+
+
+def _bot_service(settings: Settings, scene: SceneManifest, llm: LLM | None) -> BotService | None:
+    config = settings.llm
+    if settings.bot_count == 0:
+        return None
+    if llm is None:
+        if not config.enabled:
+            log.warning("LLM_API_KEY is not set: rounds are played without bots")
+            return None
+        llm = OpenAILLM(config)
+        log.info("%d bots per round, using %s", settings.bot_count, config.model)
+    call_log = CallLog(Path(config.log_path)) if config.log_path else None
+    description = settings.assets_dir / "scene.md"
+    return BotService(
+        LLMScheduler(llm, config.max_parallel, config.deadline_s, call_log),
+        scene,
+        description.read_text(encoding="utf-8").strip() if description.is_file() else scene.name,
+        settings.bot_count,
+        settings.bot_carry_limit_s,
+        settings.bot_debug,
+        settings.bot_pace,
+    )
 
 
 def _mount_client(app: FastAPI, settings: Settings) -> None:
@@ -77,6 +109,7 @@ def run() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    logging.getLogger("httpx2").setLevel(logging.WARNING)  # it logs every model call
     uvicorn.run(
         create_app(settings),
         host=settings.host,

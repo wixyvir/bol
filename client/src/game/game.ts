@@ -73,7 +73,8 @@ export class Game {
     this.controls = new Controls(this.world.renderer.domElement, (action) => this.onAction(action));
     this.hud = new Hud(roomId, {
       onStart: () => this.conn?.send({ type: "start" }),
-      onSay: (text) => this.conn?.send({ type: "say", text, to: null }),
+      onSay: (text, to) => this.conn?.send({ type: "say", text, to }),
+      onTyping: (active) => this.conn?.send({ type: "typing", active }),
       onChatDone: (sent) => {
         if (sent && this.relockAfterChat) this.controls.captureMouse();
       },
@@ -122,6 +123,8 @@ export class Game {
       case "player_left":
         this.remotes.get(msg.player_id)?.avatar.dispose();
         this.remotes.delete(msg.player_id);
+        this.hud.debug.remove(msg.player_id);
+        this.hud.replies.speakerLeft(msg.player_id);
         this.hostChanged(msg.new_host_id);
         break;
       case "snapshot":
@@ -150,6 +153,9 @@ export class Game {
         avatar?.say(msg.text);
         break;
       }
+      case "bot_debug":
+        this.hud.debug.update(msg);
+        break;
       case "error":
         console.warn(`server error: ${msg.code}: ${msg.message}`);
         if (msg.code === "rate_limited") this.hud.toast("Slow down, nobody can read that fast.");
@@ -178,7 +184,9 @@ export class Game {
   private onSnapshot(msg: SnapshotMsg): void {
     this.clock.observe(msg.server_time, performance.now() / 1000);
     for (const e of msg.entities) {
-      this.remotes.get(e.id)?.poses.push(msg.server_time, e);
+      const remote = this.remotes.get(e.id);
+      remote?.poses.push(msg.server_time, e);
+      remote?.avatar.setThinking(e.thinking);
     }
     this.objects = msg.objects;
   }
@@ -250,6 +258,15 @@ export class Game {
         break;
       case "drop":
         this.conn?.send({ type: "drop" });
+        break;
+      case "reply1":
+        this.hud.replies.pick(0);
+        break;
+      case "reply2":
+        this.hud.replies.pick(1);
+        break;
+      case "reply3":
+        this.hud.replies.pick(2);
         break;
       case "chat":
         this.relockAfterChat = this.controls.releaseMouse();

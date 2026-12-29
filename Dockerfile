@@ -24,6 +24,8 @@ COPY assets/ /app/assets/
 COPY --from=client /src/client/dist /app/client/dist
 
 RUN useradd --system --uid 10001 bol
+# The only place the server may write to: the optional call log (LLM_LOG_PATH=/data/...).
+RUN install -d -o bol -m 700 /data
 USER bol
 
 ENV PATH="/app/server/.venv/bin:$PATH" \

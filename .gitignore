@@ -23,3 +23,7 @@ client/dist/
 # Playwright
 client/test-results/
 client/playwright-report/
+
+# Bot call logs (they contain chat)
+*.sqlite
+*.sqlite-journal
