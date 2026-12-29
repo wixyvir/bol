@@ -13,7 +13,7 @@ from typing import Any, Literal, cast, get_args
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from bol.bots.counter_goals import CounterGoal
-from bol.bots.personality import Personality, pick_personalities
+from bol.bots.personality import Personality, mentions, pick_personalities
 from bol.bots.prompts import casting_prompt, sparks
 from bol.game.settings import GameSettings, RoomTheme
 from bol.llm.client import LLMError, LLMReply, LLMRequest
@@ -137,8 +137,15 @@ async def invent_cast(
     )
     found: dict[int, Personality] = {}
     story = ""
+
+    def read(reply: LLMReply) -> None:
+        nonlocal story, found
+        story, found = _read(reply, len(secrets))
+
     try:
-        story, found = _read(await scheduler.complete(request, PRIORITY), len(secrets))
+        await scheduler.complete(request, PRIORITY, read)
+        if not story:  # the characters were still written together: better than strangers
+            log.warning("the cast came without a story")
     except LLMError as e:
         log.warning("no new characters from the model: %s", e)
     missing = [n for n in range(len(secrets)) if n not in found]
@@ -155,15 +162,14 @@ async def invent_cast(
 
 def _with_known_tie(personality: Personality, everyone: Sequence[Personality]) -> Personality:
     """Forget a tie to someone who did not make it into the cast."""
-    others = [p.name.casefold() for p in everyone if p is not personality]
-    if any(name in personality.tie.casefold() for name in others):
+    if any(mentions(personality.tie, p.name) for p in everyone if p is not personality):
         return personality
     return personality.model_copy(update={"tie": ""})
 
 
 def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Random) -> str:
-    """The numbered lines. Honesty is drawn here: left alone, models keep writing the same few
-    characters."""
+    """The numbered lines. Honesty is drawn here, because models left alone keep writing the same
+    few characters. Only an idea from the host goes first: "a born liar" cannot be drawn honest."""
     honesty: list[Honesty] = []
     while len(honesty) < len(secrets):
         honesty += rng.sample(get_args(Honesty), 3)

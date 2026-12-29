@@ -151,11 +151,13 @@ written for the counter-goals, then the bots join and the timer starts. The call
 shared story that every bot knows: what happened, what is at stake, what divides people. It grows
 out of the room's Context, or out of random words when there is none; the scene is only its stage
 and the moods its tone. Each character then gets a part in it and a tie to another one. The server
-draws each bot's honesty, and lists the room's earlier stories and characters as ones to avoid,
+draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
 because a model left alone keeps writing the same few. A character that fails validation is
-replaced by a hand-written one; if the whole call fails or takes over 60 s, the round starts with a
+replaced by a hand-written one; if the whole call fails or takes over 60 s, waiting for a free slot included, the round starts with a
 hand-written cast. Bots with nothing to guard get an aim of their own, such as gossiping or bringing
-people together.
+people together. Goals dealt during the wait, to someone who joins or whose target leaves, are not
+guarded by any bot, as when someone joins mid-round: starting over would let every arrival delay
+the round.
 
 With more than 4 bots, each one takes initiatives less often in proportion, only the two nearest
 bots consider a line said to nobody in particular, and bots leave players alone who are already

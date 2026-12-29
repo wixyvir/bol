@@ -2,6 +2,7 @@
 hand-written characters here stand in when it cannot."""
 
 import random
+import re
 from collections.abc import Collection
 from functools import lru_cache
 from importlib.resources import files
@@ -40,9 +41,15 @@ def pick_personalities(
     """A random written cast. Names in ``avoid`` come last; characters only repeat when there are
     more bots than characters."""
     cast = written_personalities()
-    fresh = [p for p in cast if p.name not in avoid]
-    used = [p for p in cast if p.name in avoid]
+    avoided = {name.casefold() for name in avoid}
+    fresh = [p for p in cast if p.name.casefold() not in avoided]
+    used = [p for p in cast if p.name.casefold() in avoided]
     picked = rng.sample(fresh, len(fresh)) + rng.sample(used, len(used))
     while len(picked) < count:
         picked += rng.sample(cast, len(cast))
     return picked[:count]
+
+
+def mentions(text: str, name: str) -> bool:
+    """Whether a text names someone, as a word of its own: "always" does not name Al."""
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE) is not None

@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import random
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
@@ -13,7 +12,7 @@ from bol.bots.body import Body, Drop, Follow, Give, Hide, PickUp, Speak, Step, W
 from bol.bots.counter_goals import CounterGoal
 from bol.bots.floor import ANSWER_WAIT_S, Floor
 from bol.bots.memory import Memory
-from bol.bots.personality import Personality
+from bol.bots.personality import Personality, mentions
 from bol.bots.prompts import lost_thread, summary_prompt, system_prompt
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
@@ -228,7 +227,7 @@ class Bot:
         if msg.to is not None:
             return [msg.to]
         others = [p for p in self._room.players.values() if p.id != msg.speaker_id]
-        named = [p.id for p in others if _mentions(msg.text, p.name)]
+        named = [p.id for p in others if mentions(msg.text, p.name)]
         speaker = self._room.players[msg.speaker_id]
         if named or speaker.kind == "bot":  # bots say who they talk to
             return named
@@ -236,14 +235,10 @@ class Bot:
         return [nearest.id] if nearest else []
 
     def _among_nearest(self, speaker: Player, count: int) -> bool:
-        """Whether fewer than ``count`` other bots stand closer to the speaker."""
-        mine = _gap(self.player.position, speaker.position)
-        closer = [
-            p
-            for p in self._room.players.values()
-            if p.kind == "bot" and _gap(p.position, speaker.position) < mine
-        ]
-        return len(closer) < count
+        """Whether this is one of the ``count`` bots closest to the speaker. Ids settle ties."""
+        bots = [p for p in self._room.players.values() if p.kind == "bot"]
+        bots.sort(key=lambda p: (_gap(p.position, speaker.position), p.id))
+        return self.player in bots[:count]
 
     def _in_front_of(self, human: Player) -> Player | None:
         """The player closest to a human, within conversation distance."""
@@ -548,10 +543,6 @@ class Bot:
 
 def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
     return ((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
-
-
-def _mentions(text: str, name: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE) is not None
 
 
 def _speakable(text: str, limit: int) -> str:

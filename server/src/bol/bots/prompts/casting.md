@@ -20,7 +20,8 @@ Write it in 3 to 5 sentences, as what everybody here knows:
 - what has happened, and what may happen today;
 - what is at stake for the people who live here;
 - the question that divides them, with at least two sides.
-Do not solve it, name no characters, and do not say where any object, place or person is now.
+Do not solve it, name no characters, do not say where any object, place or person is now, and
+never hint at the secret aims you are given: every character will read this story.
 $earlier_stories
 
 # Then, the characters

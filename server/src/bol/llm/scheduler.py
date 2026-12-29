@@ -8,6 +8,7 @@ import asyncio
 import heapq
 import itertools
 import time
+from collections.abc import Callable
 
 from bol.llm.client import LLM, LLMError, LLMReply, LLMRequest
 from bol.llm.log import CallLog
@@ -24,20 +25,40 @@ class LLMScheduler:
         self._order = itertools.count()
         self._waiting: list[tuple[int, int, asyncio.Future[None]]] = []
 
-    async def complete(self, request: LLMRequest, priority: int) -> LLMReply:
+    async def complete(
+        self,
+        request: LLMRequest,
+        priority: int,
+        check: Callable[[LLMReply], object] | None = None,
+    ) -> LLMReply:
         """Run a call when a slot is free; lower ``priority`` numbers go first.
 
         Cancelling the caller cancels the call. Raises :class:`LLMError` on failure or when the
-        answer takes longer than the deadline, retries included.
+        answer takes longer than the deadline, retries included. A request with its own
+        ``timeout_s`` never takes longer than that, waiting for a slot included.
+
+        ``check`` raises :class:`LLMError` for an answer that is of no use, so that the log
+        counts it as a failure.
         """
-        deadline_s = request.timeout_s or self._deadline_s
-        await self._acquire(priority)
+        if request.timeout_s is None:
+            await self._acquire(priority)
+            deadline_s = self._deadline_s
+        else:
+            asked = time.monotonic()
+            try:
+                async with asyncio.timeout(request.timeout_s):
+                    await self._acquire(priority)
+            except TimeoutError as e:
+                raise LLMError(f"no free slot within {request.timeout_s:.0f} s") from e
+            deadline_s = request.timeout_s - (time.monotonic() - asked)
         started = time.monotonic()
         reply: LLMReply | None = None
         status = "cancelled"
         try:
             async with asyncio.timeout(deadline_s):
                 reply = await self._llm.complete(request)
+            if check is not None:
+                check(reply)
             status = "ok"
             return reply
         except TimeoutError as e:
