@@ -2,19 +2,23 @@
 
 import asyncio
 import json
+import os
 import sqlite3
+import stat
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from bol.bots.actions import TOOL_DEFINITIONS
-from bol.config import LLMSettings
+from bol.config import LLMSettings, Settings
 from bol.llm.client import LLMError, LLMReply, LLMRequest, OpenAILLM, split_content
 from bol.llm.log import CallLog
 from bol.llm.scheduler import LLMScheduler
+from bol.main import create_app
 
 
 class GatedLLM:
@@ -92,6 +96,50 @@ async def test_calls_are_logged_with_their_outcome(tmp_path: Path) -> None:
     with sqlite3.connect(path) as db:
         rows = db.execute("SELECT status, bot, round_id, reply_text FROM llm_calls").fetchall()
     assert rows == [("ok", "Mara", "r-1", "good"), ("timeout", None, None, None)]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_the_call_log_is_private(tmp_path: Path) -> None:
+    fresh, old = tmp_path / "fresh.sqlite", tmp_path / "old.sqlite"
+    old.touch(mode=0o644)
+    for path in (fresh, old):
+        CallLog(path).close()
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)  # away from the developer's .env
+    for name in ("BOL_BOT_COUNT", "LLM_LOG_PATH", "LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings()
+    assert settings.bot_count == 3
+    assert not settings.llm.enabled
+    assert settings.llm.log_path == ""
+
+    monkeypatch.setenv("BOL_BOT_COUNT", "5")
+    monkeypatch.setenv("LLM_LOG_PATH", "calls.sqlite")
+    assert Settings().bot_count == 5
+    assert Settings().llm.log_path == "calls.sqlite"
+
+
+@pytest.mark.parametrize("count", [0, 2])
+@pytest.mark.parametrize("logged", [False, True])
+def test_settings_decide_on_bots_and_log(
+    settings: Settings, tmp_path: Path, count: int, logged: bool
+) -> None:
+    path = tmp_path / "calls.sqlite"
+    llm_settings = LLMSettings(api_key=SecretStr(""), log_path=str(path) if logged else "")
+    configured = settings.model_copy(update={"bot_count": count, "llm": llm_settings})
+    with TestClient(create_app(configured, llm=GatedLLM())) as client:
+        room_id = client.post("/api/rooms").json()["room_id"]
+        with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
+            ws.send_json({"type": "join", "name": "Ana"})
+            ws.send_json({"type": "start"})
+            bots = 0
+            while (msg := ws.receive_json())["type"] != "goal":
+                bots += msg["type"] == "player_joined" and msg["player"]["kind"] == "bot"
+    assert bots == count
+    assert path.exists() == (logged and count > 0)
 
 
 # ---------------------------------------------------------------------- client

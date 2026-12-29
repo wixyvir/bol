@@ -57,7 +57,13 @@ class Wait:
     seconds: float
 
 
-Step = Walk | Hide | Follow | PickUp | Drop | Give | Wait
+@dataclass(frozen=True)
+class Speak:
+    text: str
+    to: str | None
+
+
+Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Wait
 
 
 @dataclass(frozen=True)
@@ -144,6 +150,8 @@ class Body:
                 return f"bringing what you carry to {name(player_id)}"
             case Wait():
                 return "waiting"
+            case Speak():
+                return "saying something"
 
     # ------------------------------------------------------------------ every tick
 
@@ -153,7 +161,10 @@ class Body:
         if self._attending is not None:
             sighting = self._senses.players.get(self._attending)
             if sighting is not None and now < self._attend_until:
-                self._face(sighting.position)
+                if sighting.position is not None:
+                    self._face(sighting.position)
+                if self._step_started is not None:
+                    self._step_started += dt  # on hold: waiting and following do not run out
                 return None, tired
             self._attending = None
         if not self._plan:
@@ -189,6 +200,9 @@ class Body:
         match step:
             case Wait(seconds):
                 return PlanEnded("you waited a while", True) if now - started >= seconds else None
+            case Speak(text, to):
+                self._room.say(self._player.id, text, to)
+                return PlanEnded("you spoke", True)
             case Drop():
                 held = self._room.held_object(self._player.id)
                 self._room.drop(self._player.id)
@@ -210,7 +224,11 @@ class Body:
                 if now - started >= FOLLOW_S:
                     return PlanEnded(f"you followed {name(player_id)} for a while", True)
                 sighting = self._senses.players.get(player_id)
-                if sighting is None or self._walk(sighting.position, FOLLOW_M, dt) is False:
+                if (
+                    sighting is None
+                    or sighting.position is None
+                    or self._walk(sighting.position, FOLLOW_M, dt) is False
+                ):
                     return PlanEnded("you could not follow any further", False)
                 if not sighting.visible and self._senses.distance(sighting.position) <= FOLLOW_M:
                     return PlanEnded(f"you lost sight of {name(player_id)}", False)
@@ -321,7 +339,7 @@ class Body:
 
     def _quiet_spot(self) -> Point:
         """Of a few random points, the one furthest from anything of interest."""
-        busy = [s.position for s in self._senses.players.values()]
+        busy = [s.position for s in self._senses.players.values() if s.position is not None]
         busy += [(p.position[0], p.position[2]) for p in self._room.scene.places]
         busy += [(o.position[0], o.position[2]) for o in self._room.scene.objects]
         points = [self._navigator.random_point(self._rng) for _ in range(12)]

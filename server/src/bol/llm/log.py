@@ -1,10 +1,12 @@
 """Optional SQLite log of every model call, to replay and tune bots after a playtest.
 
-It contains everything players typed near a bot, so it is off unless a path is configured.
+It contains everything players typed near a bot, so it is off unless a path is configured, and
+only the account running the server can read the file.
 """
 
 import json
 import logging
+import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +45,9 @@ class CallLog:
 
     @staticmethod
     def _open(path: Path) -> sqlite3.Connection:
+        # Created private rather than fixed afterwards; SQLite gives its journal the same mode.
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+        os.chmod(path, 0o600)  # a file from before may be readable by others
         db = sqlite3.connect(path)
         db.execute(_SCHEMA)
         db.commit()

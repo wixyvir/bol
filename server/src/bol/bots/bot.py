@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 
 from bol.bots import actions
-from bol.bots.body import Body, Drop, Follow, Give, Hide, PickUp, Step, Wait, Walk
+from bol.bots.body import Body, Drop, Follow, Give, Hide, PickUp, Speak, Step, Wait, Walk
 from bol.bots.counter_goals import CounterGoal
 from bol.bots.memory import Memory
 from bol.bots.personality import Personality
@@ -35,7 +35,8 @@ GAP_NEAR_S = 3.0
 GAP_ALONE_S = 12.0
 """Shortest time between two thoughts, unless a human talks to the bot."""
 FAILURE_GAP_S = (5.0, 60.0)
-"""Pause after a failed call: starts at the first value, doubles up to the second."""
+"""Pause after a failed call: starts at the first value, doubles up to the second. A human who
+speaks to the bot only waits for the first, so the bot recovers soon after the model does."""
 
 ANSWER_WAIT_S = 45.0
 """How long a bot stands facing a human while it thinks of an answer."""
@@ -55,11 +56,12 @@ class Urgency(IntEnum):
     """Why a bot thinks. Lower goes first, here and in the scheduler."""
 
     ADDRESSED = 0
-    HEARD = 1
-    PLAN_ENDED = 2
-    SAW = 3
-    IDLE = 4
-    SUMMARY = 5
+    HUMAN_HEARD = 1
+    BOT_HEARD = 2
+    PLAN_ENDED = 3
+    SAW = 4
+    IDLE = 5
+    SUMMARY = 6
 
 
 @dataclass
@@ -103,6 +105,7 @@ class Bot:
         self._task: asyncio.Task[None] | None = None
         self._next_look = 0.0
         self._next_thought = 0.0
+        self._retry_at = 0.0
         self._idle_at = 0.0
         self._failures = 0
         self._bot_talk = 0
@@ -141,7 +144,11 @@ class Bot:
             case InteractionMsg(outcome="received"):
                 giver = self._senses.name_of(msg.target_id)
                 what = self._senses.name_of(msg.object_id or "")
-                self._notice(Urgency.HEARD, f"{giver} hands you {what}. You carry it now.")
+                by_bot = self._room.players[msg.target_id].kind == "bot"
+                self._notice(
+                    Urgency.BOT_HEARD if by_bot else Urgency.HUMAN_HEARD,
+                    f"{giver} hands you {what}. You carry it now.",
+                )
             case _:
                 pass
 
@@ -168,14 +175,14 @@ class Bot:
             self._bot_talk = 0
             if to_me:
                 self._body.attend(speaker.id, now + ANSWER_WAIT_S)
-            self._notice(Urgency.ADDRESSED if to_me else Urgency.HEARD, line)
+            self._notice(Urgency.ADDRESSED if to_me else Urgency.HUMAN_HEARD, line)
             return
         if now - self._bot_talk_at > BOT_TALK_RESET_S:
             self._bot_talk = 0
         if to_me and self._bot_talk < MAX_BOT_TALK:
             self._bot_talk += 1
             self._bot_talk_at = now
-            self._notice(Urgency.HEARD, line)
+            self._notice(Urgency.BOT_HEARD, line)
         else:  # bots remember other bots' chatter, but it never sets off a chain reaction
             self._remember(line)
 
@@ -232,6 +239,9 @@ class Bot:
             self._pending = Trigger(urgency, [event])
         else:
             self._pending.merge(urgency, [event])
+        # At once, not on the next tick: an answer arriving in between must not be acted on.
+        if self._thinking_about is not None and self._outranks(self._pending, self._thinking_about):
+            self._interrupt_thought()
 
     # ------------------------------------------------------------------ mind
 
@@ -240,23 +250,22 @@ class Bot:
         if not self._room.round.playing:
             return  # this very step may have ended the round
         if self._thinking_about is not None:
-            if self._pending is None or not self._outranks(self._pending, self._thinking_about):
-                return
-            self._interrupt_thought()
+            return  # _notice() interrupts it if something more urgent happens
         if self._pending is None:
             if self._memory.wants_summary and now >= self._next_thought:
                 self._think(Trigger(Urgency.SUMMARY), now)
             elif not self._body.busy and now >= self._idle_at:
                 self._think(Trigger(Urgency.IDLE, ["Nothing in particular."]), now)
             return
-        if self._pending.urgency is Urgency.ADDRESSED or now >= self._next_thought:
+        human_waits = self._pending.urgency is Urgency.ADDRESSED
+        if now >= (self._retry_at if human_waits else self._next_thought):
             trigger, self._pending = self._pending, None
             self._think(trigger, now)
 
     @staticmethod
     def _outranks(new: Trigger, current: Trigger) -> bool:
         if current.urgency is Urgency.SUMMARY:
-            return new.urgency is Urgency.ADDRESSED  # or a busy bot would never finish one
+            return new.urgency <= Urgency.HUMAN_HEARD  # else a busy bot would never finish one
         # A human who adds something also restarts the answer: it must cover all they said.
         return new.urgency is Urgency.ADDRESSED or new.urgency < current.urgency
 
@@ -264,6 +273,8 @@ class Bot:
         if self._task is not None:
             self._task.cancel()
         dropped, self._thinking_about = self._thinking_about, None
+        self._task = None
+        self.player.thinking = False
         if dropped is None or self._pending is None:
             return
         if dropped.urgency < Urgency.IDLE:  # still worth mentioning, in the order it happened
@@ -278,8 +289,9 @@ class Bot:
         self._task = asyncio.create_task(self._run_thought(trigger, now))
 
     async def _run_thought(self, trigger: Trigger, started: float) -> None:
-        # Cancelled by _interrupt_thought() or stop(), which also clean up. Nothing below the
-        # await suspends, so a superseded thought can never act.
+        # Cancelled by _interrupt_thought() or stop(), which also clean up. Cancelling works even
+        # when the answer is already there, and nothing below the await suspends, so a superseded
+        # thought can never act.
         try:
             if trigger.urgency is Urgency.SUMMARY:
                 await self._summarize()
@@ -293,6 +305,8 @@ class Bot:
                     ),
                     trigger.urgency,
                 )
+                if not reply.tool_calls:
+                    raise LLMError("the answer contains no tool call")
                 self._act(reply, trigger)
             self._failures = 0
         except LLMError as e:
@@ -310,6 +324,7 @@ class Bot:
         if self._failures:
             first, longest = FAILURE_GAP_S
             gap = max(gap, min(first * 2 ** (self._failures - 1), longest))
+            self._retry_at = now + first
         self._next_thought = now + gap
         self._idle_at = max(
             now + self._rng.uniform(*(IDLE_NEAR_S if near else IDLE_ALONE_S)), self._next_thought
@@ -363,12 +378,15 @@ class Bot:
         for call in reply.tool_calls:
             try:
                 action = actions.parse_action(call)
-                if isinstance(action, actions.Say):
-                    if says < MAX_SAYS:
-                        self._say(action)
-                    says += 1
-                else:
+                if not isinstance(action, actions.Say):
                     steps.append(self._step_for(action))
+                elif says < MAX_SAYS:
+                    says += 1
+                    speech = self._speech(action)
+                    if steps:
+                        steps.append(speech)  # in its place, after what comes before
+                    else:
+                        self._room.say(self.player.id, speech.text, speech.to)
             except actions.InvalidActionError as e:
                 log.info("bot %s: ignored %s: %s", self.player.name, call.name, e)
                 self._remember(f"(You could not do that: {e})")
@@ -387,12 +405,13 @@ class Bot:
         elif trigger.urgency is Urgency.ADDRESSED:
             self._body.linger(self._room.clock() + LINGER_S)
 
-    def _say(self, action: actions.Say) -> None:
+    def _speech(self, action: actions.Say) -> Speak:
         text = _speakable(action.text)
         if not text:
             raise actions.InvalidActionError("nothing to say")
-        to = self._senses.resolve(action.to) if action.to else None
-        self._room.say(self.player.id, text, to)
+        # A made-up addressee is ignored, not the speech: someone may be waiting for an answer.
+        to = self._senses.resolve(action.to, self._senses.players) if action.to else None
+        return Speak(text, to)
 
     def _step_for(self, action: actions.Action) -> Step:
         match action:
@@ -414,8 +433,8 @@ class Bot:
                 raise actions.InvalidActionError(f"cannot do {type(action).__name__}")
 
     def _target(self, reference: str, among: Mapping[str, object] | None = None) -> str:
-        found = self._senses.resolve(reference)
-        if found is None or (among is not None and found not in among):
+        found = self._senses.resolve(reference, among)
+        if found is None:
             raise actions.InvalidActionError(f"{reference!r} is not something you can do that with")
         return found
 

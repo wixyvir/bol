@@ -3,6 +3,7 @@ from where they were last seen, so a hidden object is hidden from bots too.
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from bol.game.room import Player, Room
@@ -17,7 +18,8 @@ LANDMARK_M = 4.0
 
 @dataclass
 class Sighting:
-    position: tuple[float, float]
+    position: tuple[float, float] | None = None
+    """Where it was last seen; ``None`` when the bot has never seen it this round."""
     held_by: str | None = None
     visible: bool = False
 
@@ -35,7 +37,8 @@ class Senses:
     def __init__(self, room: Room, bot: Player) -> None:
         self._room = room
         self._bot = bot
-        # Bots live here: they know where everything was when the round started.
+        # Bots live here: they saw where the objects lay before the round. That is the same spot
+        # every time, so this tells them nothing about what players did since.
         self.objects = {o.id: Sighting((o.position[0], o.position[2])) for o in room.scene.objects}
         self.players: dict[str, Sighting] = {}
         self._close: set[str] = set()
@@ -48,7 +51,7 @@ class Senses:
         for player in self._room.players.values():
             if player.id == self._bot.id:
                 continue
-            seen = self.players.setdefault(player.id, Sighting(_flat(player.position)))
+            seen = self.players.setdefault(player.id, Sighting())
             seen.visible = self.distance(_flat(player.position)) <= SIGHT_M
             if seen.visible:
                 seen.position = _flat(player.position)
@@ -114,16 +117,21 @@ class Senses:
             return place.description or place.id
         return self._object_names.get(entity_id, "someone")
 
-    def resolve(self, reference: str) -> str | None:
-        """The id behind what the model wrote: an id, or the name of someone or something."""
-        ids = [*self.players, *self.objects, *self._places]
+    def resolve(self, reference: str, among: Mapping[str, object] | None = None) -> str | None:
+        """The id behind what the model wrote: an id, or an unambiguous name.
+
+        ``among`` narrows it down to players or objects. Players can pick the name of an object
+        or a place, so a name that fits several things means none of them.
+        """
+        ids = [*(among if among is not None else [*self.players, *self.objects, *self._places])]
         if reference in ids:
             return reference
         wanted = reference.strip().casefold()
-        return next((i for i in ids if self.name_of(i).casefold() == wanted), None)
+        matches = [i for i in ids if self.name_of(i).casefold() == wanted]
+        return matches[0] if len(matches) == 1 else None
 
     def where(self, target_id: str) -> tuple[float, float] | None:
-        """Where the bot believes something is."""
+        """Where the bot believes something is; ``None`` when it has no idea."""
         if place := self._places.get(target_id):
             return _flat(place.position)
         sighting = self.players.get(target_id) or self.objects.get(target_id)
@@ -165,6 +173,8 @@ class Senses:
         return "\n".join(lines)
 
     def _whereabouts(self, seen: Sighting) -> str:
+        if seen.position is None:
+            return "somewhere out of sight, you have not seen them yet"
         spot = f"{self.distance(seen.position):.0f} m away, {self._landmark(seen.position)}"
         return spot if seen.visible else f"out of sight, last known {spot}"
 
