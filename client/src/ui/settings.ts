@@ -6,7 +6,7 @@ export type RoundSettings = Pick<SettingsMsg, "tones" | "bot_count" | "character
 
 /**
  * Mood, number of bots and character ideas for the next round. The host edits them, everyone
- * else reads them. The server answers every change, so what is shown is what will be played.
+ * else reads them.
  */
 export class SettingsPanel {
   readonly root = el("div", { className: "settings", attrs: { hidden: "" } });
@@ -21,6 +21,9 @@ export class SettingsPanel {
   private tones: Tone[] = [];
   private msg: SettingsMsg | undefined;
   private isHost = false;
+  /** Whether the form holds the server's settings. From then on only this host changes them, so
+   * the form is right and the server's answers, which may be late, are not copied into it. */
+  private loaded = false;
 
   constructor(private readonly onChange: (settings: RoundSettings) => void) {
     for (const tone of TONES) {
@@ -61,6 +64,7 @@ export class SettingsPanel {
 
   setHost(isHost: boolean): void {
     this.isHost = isHost;
+    this.loaded = false;
     this.render();
   }
 
@@ -74,13 +78,14 @@ export class SettingsPanel {
       msg.max_bots === 0
         ? "This server has no AI bots."
         : `${msg.bot_count} AI ${msg.bot_count === 1 ? "bot" : "bots"} · mood: ${msg.tones.join(", ") || "any"}`;
+    if (!this.isHost || this.loaded) return;
+    this.loaded = true;
     this.tones = [...msg.tones];
     this.showTones();
     this.count.max = String(msg.max_bots);
-    if (document.activeElement !== this.count) this.count.value = String(msg.bot_count);
+    this.count.value = String(msg.bot_count);
     this.showCount();
-    // Never overwrite what the host is typing with the answer to an earlier change.
-    if (document.activeElement !== this.ideas) this.ideas.value = msg.characters.join("\n");
+    this.ideas.value = msg.characters.join("\n");
   }
 
   private showTones(): void {

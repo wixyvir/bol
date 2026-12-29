@@ -87,9 +87,10 @@ test("the host sets the scene: language, context, mood, ten bots", async ({ brow
   const last = ben.messages.filter((m) => m.type === "settings").at(-1);
   expect(last).toMatchObject({ tones: ["scary", "absurd"], bot_count: 10, characters: [] });
 
-  expect(ana.messages.filter((m) => m.type === "settings").at(-1)).toMatchObject({
-    characters: ["un pirate qui a peur de l'eau"], // clicking Start also saves what was being typed
-  });
+  // Clicking Start also saved what was being typed. Ana's browser may lag behind Ben's.
+  await expect
+    .poll(() => ana.messages.flatMap((m) => (m.type === "settings" ? [m.characters] : [])).at(-1))
+    .toEqual(["un pirate qui a peur de l'eau"]);
 
   await expect(ana.page.locator(".players .tag.bot")).toHaveCount(10);
   await expect(ana.page.locator(".timer")).toBeVisible();
@@ -98,4 +99,29 @@ test("the host sets the scene: language, context, mood, ten bots", async ({ brow
   expect(new Set(names).size).toBe(11); // Ben and ten different characters
   await expect.poll(() => ana.messages.some((m) => m.type === "chat"), { timeout: 30_000 }).toBe(true);
   await ana.page.screenshot({ path: testInfo.outputPath("ten-bots.png") });
+});
+
+test("late answers from the server do not undo what the host picks next", async ({ page, request }) => {
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const answers: (() => void)[] = []; // held back until we let them through
+  await page.routeWebSocket(/\/ws\//, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const late = String(message).includes('"type":"settings"') && !String(message).includes('"tones":[]');
+      if (late) answers.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  await page.goto(path);
+  await page.getByPlaceholder("Your name").fill("Ana");
+  await page.getByRole("button", { name: "Join" }).click();
+  await page.getByRole("button", { name: "fun" }).click();
+  await page.getByRole("button", { name: "scary" }).click();
+  await expect.poll(() => answers.length).toBe(2);
+  answers[0]!(); // it only knows about "fun"
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: "absurd" }).click();
+  await expect.poll(() => answers.length).toBe(3);
+  answers.slice(1).forEach((letThrough) => letThrough());
+  await expect(page.locator('.chip[aria-pressed="true"]')).toHaveText(["fun", "scary", "absurd"]);
 });
