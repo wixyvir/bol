@@ -56,6 +56,11 @@ class Floor:
                 return False
         return True
 
+    def taken(self, human_id: str, now: float) -> bool:
+        """Someone is talking with this human already."""
+        turn = self._turns.get(human_id)
+        return turn is not None and now < turn.until
+
     def leave_queue(self, bot: Player) -> None:
         if bot.id in self._queue:
             self._queue.remove(bot.id)

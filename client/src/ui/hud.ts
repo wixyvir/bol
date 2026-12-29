@@ -1,15 +1,18 @@
-import type { ChatMsg, GoalMsg, PlayerInfo, RoundMsg, Standing } from "../protocol";
+import type { ChatMsg, GoalMsg, PlayerInfo, RoundMsg, SettingsMsg, Standing } from "../protocol";
 import { ChatBox } from "./chat";
 import { BotDebugPanel } from "./debug";
 import { el } from "./dom";
 import { clockText, endReasonText, ordinal } from "./format";
 import { SuggestedReplies } from "./replies";
 import { messageScreen } from "./screens";
+import { type RoundSettings, SettingsPanel } from "./settings";
+import { GOAL_TEXTS, type Language, LANGUAGES } from "./texts";
 
 const TOAST_MS = 4000;
 
 export interface HudActions {
   onStart(): void;
+  onConfigure(settings: RoundSettings): void;
   onSay(text: string, to: string | null): void;
   onTyping(active: boolean): void;
   onChatDone(sent: boolean): void;
@@ -20,7 +23,12 @@ export class Hud {
   readonly root: HTMLElement;
   private readonly players = el("ul", { className: "players" });
   private readonly status = el("span", { className: "status", text: "connecting…" });
+  private readonly context = el("p", { className: "context", attrs: { hidden: "" } });
+  private readonly language = el("span", { className: "tag" });
   private readonly round = el("div", { className: "card round", attrs: { hidden: "" } });
+  /** The changing part of the round card; the settings next to it stay put, or they lose focus. */
+  private readonly roundBody = el("div");
+  private readonly settings: SettingsPanel;
   private readonly timer = el("span", { className: "timer" });
   private readonly prompt = el("div", { className: "prompt" });
   private readonly toasts = el("div", { className: "toasts", attrs: { role: "status" } });
@@ -34,6 +42,7 @@ export class Hud {
   private goalMsg: GoalMsg | undefined;
   private isHost = false;
   private promptText = "";
+  private spoken: Language = "en";
 
   constructor(
     roomId: string,
@@ -57,9 +66,12 @@ export class Hud {
       onDone: actions.onChatDone,
     });
     this.replies = new SuggestedReplies(actions.onSay);
+    this.settings = new SettingsPanel(actions.onConfigure);
+    this.round.append(this.settings.root, this.roundBody);
     this.root = el("div", { className: "hud" }, [
       el("div", { className: "card room" }, [
-        el("div", {}, [el("strong", { text: `Room ${roomId}` }), " ", this.status]),
+        el("div", {}, [el("strong", { text: `Room ${roomId}` }), " ", this.status, this.language]),
+        this.context,
         copy,
         this.players,
       ]),
@@ -83,6 +95,7 @@ export class Hud {
   }
 
   setPlayers(players: PlayerInfo[], selfId: string): void {
+    this.players.classList.toggle("many", players.length > 6);
     this.players.replaceChildren(
       ...players.map((p) => {
         const li = el("li", { text: p.name });
@@ -95,15 +108,24 @@ export class Hud {
     const isHost = players.some((p) => p.id === selfId && p.is_host);
     if (isHost === this.isHost) return;
     this.isHost = isHost; // the host left and handed over: the start button moves to us
+    this.settings.setHost(isHost);
     this.renderRound();
     if (this.podium) this.showPodium();
+  }
+
+  setSettings(msg: SettingsMsg): void {
+    this.spoken = msg.language;
+    this.language.textContent = LANGUAGES[msg.language];
+    this.context.textContent = msg.context;
+    this.context.hidden = !msg.context;
+    this.settings.update(msg);
   }
 
   // ---------------------------------------------------------------- round
 
   setRound(msg: RoundMsg): void {
     const ended = msg.state === "ended" && this.roundMsg?.state !== "ended";
-    if (msg.state === "playing" && this.roundMsg?.state !== "playing") this.hidePodium();
+    if (msg.state !== "ended" && this.roundMsg?.state === "ended") this.hidePodium();
     this.roundMsg = msg;
     if (msg.state !== "playing") this.replies.clear();
     this.renderRound();
@@ -127,24 +149,27 @@ export class Hud {
     if (!msg) return;
     this.round.hidden = false;
     this.round.dataset.state = msg.state;
+    const texts = GOAL_TEXTS[this.spoken];
     if (msg.state === "playing") {
       const goal = this.goalMsg?.goal;
-      this.round.replaceChildren(
+      this.roundBody.replaceChildren(
         el("div", { className: "round-top" }, [
           this.timer,
           el("span", { className: "found", text: `${msg.standings.length}/${msg.podium_size} on the podium` }),
         ]),
         goal
           ? el("div", { className: "goal" + (goal.completed ? " done" : "") }, [
-              goal.completed ? "Found: " : "Your secret goal: find ",
+              `${goal.completed ? texts.found : texts.find} `,
               el("strong", { text: goal.description }),
             ])
-          : el("div", { className: "goal", text: "Nothing left to find this round: enjoy the view." }),
+          : el("div", { className: "goal", text: texts.nothing }),
       );
+    } else if (msg.state === "generating") {
+      this.roundBody.replaceChildren(el("div", { className: "generating", text: "The AI is inventing this round's characters…" }));
     } else {
       const ended = msg.state === "ended";
-      this.round.replaceChildren(this.startControl(ended ? "Play again" : "Start the round"));
-      if (ended) this.round.append(" ", this.podiumButton());
+      this.roundBody.replaceChildren(this.startControl(ended ? "Play again" : "Start the round"));
+      if (ended) this.roundBody.append(" ", this.podiumButton());
     }
   }
 

@@ -129,7 +129,9 @@ def test_settings_decide_on_bots_and_log(
 ) -> None:
     path = tmp_path / "calls.sqlite"
     llm_settings = LLMSettings(api_key=SecretStr(""), log_path=str(path) if logged else "")
-    configured = settings.model_copy(update={"bot_count": count, "llm": llm_settings})
+    configured = settings.model_copy(
+        update={"bot_count": count, "llm": llm_settings, "bot_casting_timeout_s": 0.05}
+    )
     with TestClient(create_app(configured, llm=GatedLLM())) as client:
         room_id = client.post("/api/rooms").json()["room_id"]
         with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:
@@ -191,6 +193,25 @@ async def test_client_sends_tools_and_reads_mistral_thinking_chunks() -> None:
     assert sent[0]["reasoning_effort"] == "low"
     assert sent[0]["tool_choice"] == "required"
     assert {t["function"]["name"] for t in sent[0]["tools"]} >= {"say", "move_to", "pick_up"}
+
+
+async def test_a_request_can_ask_for_more_room() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append({**json.loads(request.content), **request.extensions["timeout"]})
+        return httpx2.Response(200, json=completion({"role": "assistant", "content": "ok"}))
+
+    llm = openai_llm(handler, max_tokens=100, timeout_s=5)
+    await llm.complete(ask("short"))
+    await llm.complete(LLMRequest("s", "long", max_tokens=900, timeout_s=60))
+    assert [(m["max_tokens"], m["read"]) for m in sent] == [(100, 5), (900, 60)]
+
+
+async def test_a_request_can_have_its_own_deadline() -> None:
+    scheduler = LLMScheduler(GatedLLM(), max_parallel=1, deadline_s=60)
+    with pytest.raises(LLMError, match="no answer"):
+        await scheduler.complete(LLMRequest("s", "x", timeout_s=0.01), 0)
 
 
 async def test_client_leaves_out_what_is_not_set() -> None:

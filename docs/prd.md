@@ -107,6 +107,23 @@ Each bot gets a fresh personality and a counter-goal every game, acts on its own
 
 **LLM provider:** Mistral Large 4 through its OpenAI-compatible endpoint. No cost cap for the prototype; response latency is the main constraint with up to 10 bots.
 
+## Room settings
+
+When creating a room, the host picks a language and writes a free-text Context; both apply to the whole round.
+
+- **Language:** chosen from a fixed list at room creation. All bot speech, generated personalities and UI goal text use it. The list is limited to languages that both Mistral speech-to-text and text-to-speech support, so voice works in every room.
+- **Context:** a short text written by the host (for example “A fishing village the night after a storm; everyone is on edge”). It is shown to every human on the join screen and in the HUD, and added to every bot prompt and to personality generation, next to the scene description and tone tags.
+
+## Voice
+
+Bots speak out loud with their own voice, and humans can answer by voice or keyboard; text stays the source of truth.
+
+- **Bot speech:** every bot line is spoken with a voice picked for its personality and the room language, played as positional audio from the bot’s position, and still shown as a speech bubble and in the chat log.
+- **Human voice input:** push-to-talk; the speech is transcribed and sent as a normal proximity chat message, so it follows the same range and interrupt rules as typed text.
+- **Keyboard stays first-class:** typing works at any time, and a player can mute bot voices.
+- **Proximity:** only players in hearing range get a bot’s audio, matching the chat rule.
+- **Provider:** Mistral Voxtral speech-to-text (realtime) and Voxtral text-to-speech.
+
 ## Scope and next steps
 
 **Out of scope for v1**
@@ -114,13 +131,13 @@ Each bot gets a fresh personality and a counter-goal every game, acts on its own
 - Accounts, profiles and persistence between games
 - Multiple scenes or user-made content
 - Mobile and touch controls
-- Voice chat and bot voices
+- Voice chat between humans, and voice cloning for bots
 - Hidden-bot mode (humans not knowing who is a bot)
 - Bot memory across games
 
 **Decisions and open questions**
 
-- Decided: the round timer is 10 minutes.&#32;
+- Decided: the round timer is 10 minutes.
 - Decided: every goal is unique per round; two humans never share a target.
 - Decided: bots cannot win; only humans are ranked.
 - Decided: the room host sets the game settings and bot count before the round starts.
@@ -132,4 +149,5 @@ Each bot gets a fresh personality and a counter-goal every game, acts on its own
 1. **Finalize this PRD:** set the round timer length and lock v1 scope.
 2. **Tech architecture:** client 3D engine, real-time multiplayer server, bot agent loop and LLM integration, scene pipeline from Forma.
 3. **Vertical slice:** one scene, 2 humans and 3 bots, one goal type, proximity chat, end-to-end round.
-4. **Full prototype and playtest:** all goal types, 5 humans and 10 bots, personality generation, then a playtest with 3 friends against the success criterion.
+4. **Full prototype and playtest:** all goal types, 5 humans and 10 bots, personality generation, room language and Context, then a playtest with 3 friends against the success criterion.
+5. **Voice:** bots speak with their own voices and humans answer by push-to-talk or keyboard.

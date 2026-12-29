@@ -30,18 +30,19 @@ class LLMScheduler:
         Cancelling the caller cancels the call. Raises :class:`LLMError` on failure or when the
         answer takes longer than the deadline, retries included.
         """
+        deadline_s = request.timeout_s or self._deadline_s
         await self._acquire(priority)
         started = time.monotonic()
         reply: LLMReply | None = None
         status = "cancelled"
         try:
-            async with asyncio.timeout(self._deadline_s):
+            async with asyncio.timeout(deadline_s):
                 reply = await self._llm.complete(request)
             status = "ok"
             return reply
         except TimeoutError as e:
             status = "timeout"
-            raise LLMError(f"no answer within {self._deadline_s:.0f} s") from e
+            raise LLMError(f"no answer within {deadline_s:.0f} s") from e
         except LLMError as e:
             status = str(e)
             raise

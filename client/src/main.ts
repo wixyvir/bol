@@ -2,7 +2,7 @@ import "./style.css";
 import { Game } from "./game/game";
 import { resumeToken } from "./net/resume";
 import { NavigationGuard, parseRoute } from "./router";
-import { joinScreen, landingScreen, messageScreen } from "./ui/screens";
+import { joinScreen, landingScreen, messageScreen, type NewRoom } from "./ui/screens";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const nav = new NavigationGuard();
@@ -18,8 +18,12 @@ function leaveGame(): void {
   game = undefined;
 }
 
-async function createRoom(): Promise<void> {
-  const resp = await fetch("/api/rooms", { method: "POST" });
+async function createRoom(room: NewRoom): Promise<void> {
+  const resp = await fetch("/api/rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(room),
+  });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const { path } = (await resp.json()) as { path: string };
   history.pushState(null, "", path);
@@ -34,7 +38,7 @@ async function enterRoom(roomId: string, token: number): Promise<void> {
     return;
   }
   if (!resp.ok) throw new Error(`the server answered HTTP ${resp.status}`);
-  const status = (await resp.json()) as { humans: number; max_humans: number };
+  const status = (await resp.json()) as { humans: number; max_humans: number } & NewRoom;
   if (!nav.isCurrent(token)) return;
   // After a refresh the server may still count our own old connection: let it decide.
   if (status.humans >= status.max_humans && !resumeToken(roomId)) {
@@ -42,12 +46,12 @@ async function enterRoom(roomId: string, token: number): Promise<void> {
     return;
   }
   show(
-    joinScreen(roomId, (name) => {
+    joinScreen(roomId, status, (name) => {
       if (!nav.isCurrent(token)) return;
       const stage = document.createElement("div");
       stage.className = "stage";
       app.replaceChildren(stage);
-      game = new Game(stage, roomId);
+      game = new Game(stage, roomId, status.language);
       app.append(game.hud.root);
       game.start(name).catch((e: unknown) => {
         if (!nav.isCurrent(token)) return;

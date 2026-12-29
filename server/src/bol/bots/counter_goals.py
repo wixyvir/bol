@@ -5,6 +5,7 @@ looking for it or who: this module is only given the goals, not their owners. Bo
 guard something nobody needs, so what a bot guards proves nothing.
 """
 
+import itertools
 import random
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -13,7 +14,16 @@ from typing import Literal
 from bol.game.goals import Goal
 from bol.world.scene import SceneManifest
 
-CounterGoalKind = Literal["hide_object", "mislead_place", "mislead_player", "avoid_strangers"]
+CounterGoalKind = Literal[
+    "hide_object",
+    "mislead_place",
+    "mislead_player",
+    "avoid_strangers",
+    "gossip",
+    "collector",
+    "gather",
+    "matchmaker",
+]
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,47 @@ def _avoid_strangers(bot_id: str) -> CounterGoal:
     )
 
 
+def _gossip(bot_id: str) -> CounterGoal:
+    return CounterGoal(
+        "gossip",
+        bot_id,
+        "You want to know what everyone is really after. Get people to tell you, trade what you "
+        "hear for more, and never admit that you are collecting it.",
+    )
+
+
+def _collector(bot_id: str) -> CounterGoal:
+    return CounterGoal(
+        "collector",
+        bot_id,
+        "You want to have held every object in this place at least once. Talk people out of what "
+        "they carry, and do not let on that it is a collection.",
+    )
+
+
+def _gather(bot_id: str) -> CounterGoal:
+    return CounterGoal(
+        "gather",
+        bot_id,
+        "You are sure that something is about to happen, and you want as many people as you can "
+        "in one spot of your choice when it does. Bring them there under some pretext.",
+    )
+
+
+def _matchmaker(bot_id: str) -> CounterGoal:
+    return CounterGoal(
+        "matchmaker",
+        bot_id,
+        "You have decided that two people here belong together, as friends, rivals or more. Pick "
+        "them, and get them to talk to each other without noticing that it is your doing.",
+    )
+
+
+_OWN_AFFAIRS = (_avoid_strangers, _gossip, _collector, _gather, _matchmaker)
+"""For bots with nothing to guard. A bot that players look for always gets the first one, so it
+must also turn up when nobody looks for that bot."""
+
+
 def assign_counter_goals(
     bot_ids: Collection[str],
     goals: Collection[Goal],
@@ -83,6 +134,7 @@ def assign_counter_goals(
     wanted = real + decoys
     for bot_id, goal in zip(free, wanted, strict=False):
         assigned[bot_id] = _counter(goal)
-    for bot_id in free[len(wanted) :]:
-        assigned[bot_id] = _avoid_strangers(bot_id)
+    affairs = rng.sample(_OWN_AFFAIRS, len(_OWN_AFFAIRS))
+    for bot_id, affair in zip(free[len(wanted) :], itertools.cycle(affairs), strict=False):
+        assigned[bot_id] = affair(bot_id)
     return assigned

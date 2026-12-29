@@ -6,6 +6,8 @@ from pathlib import Path
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from bol.game.settings import MAX_BOTS
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -71,8 +73,11 @@ class Settings(BaseSettings):
     chat_radius: float = Field(default=10.0, gt=0)
     """How far a chat message carries, in metres."""
 
-    bot_count: int = Field(default=3, ge=0, le=10)
-    """Bots per round. They need a language model, see :class:`LLMSettings`."""
+    bot_count: int = Field(default=3, ge=0, le=MAX_BOTS)
+    """Bots per round until the host chooses; 0 turns bots off for the whole server. They need a
+    language model, see :class:`LLMSettings`."""
+    bot_casting_timeout_s: float = Field(default=60.0, gt=0)
+    """How long players wait for new characters before written ones step in."""
     bot_carry_limit_s: float = Field(default=45.0, gt=0)
     """How long a bot can hold an object before it has to put it down."""
     bot_pace: float = Field(default=1.0, ge=0.25, le=5)

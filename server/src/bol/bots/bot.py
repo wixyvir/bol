@@ -14,7 +14,7 @@ from bol.bots.counter_goals import CounterGoal
 from bol.bots.floor import ANSWER_WAIT_S, Floor
 from bol.bots.memory import Memory
 from bol.bots.personality import Personality
-from bol.bots.prompts import summary_prompt, system_prompt
+from bol.bots.prompts import lost_thread, summary_prompt, system_prompt
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
 from bol.llm.client import LLMError, LLMReply, LLMRequest
@@ -35,7 +35,8 @@ IDLE_ALONE_S = (30.0, 50.0)
 GAP_NEAR_S = 8.0
 GAP_ALONE_S = 12.0
 """Shortest time between two thoughts, unless a human talks to the bot. Both this and the idle
-time near humans are multiplied by the pace."""
+time near humans are multiplied by the pace, and stretched in a crowd: ten bots with half as many
+ideas each are still a lively place, and the model keeps up."""
 FAILURE_GAP_S = (5.0, 60.0)
 """Pause after a failed call: starts at the first value, doubles up to the second. A human who
 speaks to the bot only waits for the first, so the bot recovers soon after the model does."""
@@ -45,13 +46,14 @@ MAX_BOT_TALK = 4
 """Answers to other bots in a row before a bot drops the conversation..."""
 BOT_TALK_RESET_S = 30.0
 """...until a human speaks or this much time has passed."""
+MAX_ANSWERING = 2
+"""How many bots consider answering a line that is for nobody in particular."""
 MAX_SAYS = 2
 MAX_SAY_CHARS = 200
 MAX_REPLIES = 3
 MAX_REPLY_CHARS = 60
 MAX_EVENTS = 8
 """Events one thought is told about; older ones are still in the bot's memory."""
-LOST_THREAD = "Sorry, I lost my train of thought. What were you saying?"
 
 
 class Urgency(IntEnum):
@@ -92,14 +94,17 @@ class Bot:
         carry_limit_s: float,
         floor: Floor,
         pace: float,
+        bot_id: str | None = None,
+        crowd: float = 1.0,
     ) -> None:
         self._floor = floor
         self._pace = pace
+        self._crowd = crowd
         self._asker: str | None = None
         """The human who last spoke to the bot."""
         self.personality = personality
         x, z = navigator.random_point(rng)
-        self.player = room.add_bot(personality.name, self, (x, 0.0, z))
+        self.player = room.add_bot(personality.name, self, (x, 0.0, z), bot_id)
         self._room = room
         self._scheduler = scheduler
         self._rng = rng
@@ -132,7 +137,14 @@ class Bot:
 
     def start(self, goal: CounterGoal, scene_description: str, round_id: str) -> None:
         self._goal = goal
-        self._system = system_prompt(self.personality, self.player.name, goal, scene_description)
+        self._system = system_prompt(
+            self.personality,
+            self.player.name,
+            goal,
+            scene_description,
+            self._room.theme,
+            self._room.settings.tones,
+        )
         self._tags = {"round": round_id, "bot": self.player.name}
         self._senses.look()
         # Spread the first thoughts, so bots do not all move and speak at once.
@@ -193,8 +205,10 @@ class Bot:
                 self._notice(Urgency.ADDRESSED, line)
             elif addressees:  # let them talk
                 self._remember(line)
-            else:
+            elif self._among_nearest(speaker, MAX_ANSWERING):
                 self._notice(Urgency.HUMAN_HEARD, line)
+            else:
+                self._remember(line)
             return
         if now - self._bot_talk_at > BOT_TALK_RESET_S:
             self._bot_talk = 0
@@ -217,6 +231,16 @@ class Bot:
             return named
         nearest = self._in_front_of(speaker)
         return [nearest.id] if nearest else []
+
+    def _among_nearest(self, speaker: Player, count: int) -> bool:
+        """Whether fewer than ``count`` other bots stand closer to the speaker."""
+        mine = _gap(self.player.position, speaker.position)
+        closer = [
+            p
+            for p in self._room.players.values()
+            if p.kind == "bot" and _gap(p.position, speaker.position) < mine
+        ]
+        return len(closer) < count
 
     def _in_front_of(self, human: Player) -> Player | None:
         """The player closest to a human, within conversation distance."""
@@ -248,7 +272,8 @@ class Bot:
                 if now < self._greeted.get(seen.human_id, 0.0):
                     continue
                 self._greeted[seen.human_id] = now + APPROACH_COOLDOWN_S
-            if mine or seen.human_id is not None:
+            taken = seen.human_id is not None and self._floor.taken(seen.human_id, now)
+            if mine or (seen.human_id is not None and not taken):
                 self._notice(Urgency.SAW, seen.text)
             else:
                 self._remember(seen.text)
@@ -357,7 +382,7 @@ class Bot:
         self._task = None
         self.player.thinking = False
         near = self._senses.humans_within(NEAR_HUMANS_M)
-        gap = GAP_NEAR_S * self._pace if near else GAP_ALONE_S
+        gap = (GAP_NEAR_S * self._pace if near else GAP_ALONE_S) * self._crowd
         if self._failures:
             first, longest = FAILURE_GAP_S
             gap = max(gap, min(first * 2 ** (self._failures - 1), longest))
@@ -366,7 +391,7 @@ class Bot:
         idle = (
             self._rng.uniform(*IDLE_NEAR_S) * self._pace
             if near
-            else self._rng.uniform(*IDLE_ALONE_S)
+            else self._rng.uniform(*IDLE_ALONE_S) * self._crowd
         )
         self._idle_at = max(now + idle, self._next_thought)
 
@@ -388,7 +413,9 @@ class Bot:
             log.warning("bot %s got no answer from the model: %s", self.player.name, error)
         self._thought, self._actions = "", "(no answer from the model)"
         if trigger.urgency is Urgency.ADDRESSED:
-            self._body.say_next([Speak(LOST_THREAD, self._asker, stay=True)])
+            self._body.say_next(
+                [Speak(lost_thread(self._room.theme.language), self._asker, stay=True)]
+            )
 
     def _situation(self, trigger: Trigger) -> str:
         left = self._room.round.remaining_s(self._room.clock()) or 0.0

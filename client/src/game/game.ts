@@ -13,6 +13,7 @@ import type {
 } from "../protocol";
 import { goalToast, ordinal } from "../ui/format";
 import { Hud } from "../ui/hud";
+import type { Language } from "../ui/texts";
 import { Avatar } from "./avatar";
 import { type Action, Controls } from "./controls";
 import { nearestTarget, promptLines, type Target } from "./interaction";
@@ -68,11 +69,13 @@ export class Game {
   constructor(
     container: HTMLElement,
     private readonly roomId: string,
+    private readonly language: Language,
   ) {
     this.world = new World(container);
     this.controls = new Controls(this.world.renderer.domElement, (action) => this.onAction(action));
     this.hud = new Hud(roomId, {
       onStart: () => this.conn?.send({ type: "start" }),
+      onConfigure: (settings) => this.conn?.send({ type: "configure", ...settings }),
       onSay: (text, to) => this.conn?.send({ type: "say", text, to }),
       onTyping: (active) => this.conn?.send({ type: "typing", active }),
       onChatDone: (sent) => {
@@ -83,7 +86,7 @@ export class Game {
 
   async start(name: string): Promise<void> {
     const [manifest] = await Promise.all([
-      fetchJson<SceneManifest>("/scene.json"),
+      fetchJson<SceneManifest>(`/scene.json?language=${this.language}`),
       this.world.loadScene("/scene.glb"),
     ]);
     if (this.disposed) return; // the player navigated away while the scene was loading
@@ -138,6 +141,9 @@ export class Game {
         this.rot = msg.rotation;
         console.debug(`move ${msg.seq} corrected: ${msg.reason}`);
         break;
+      case "settings":
+        this.hud.setSettings(msg);
+        break;
       case "round":
         this.onRound(msg);
         break;
@@ -160,6 +166,9 @@ export class Game {
         console.warn(`server error: ${msg.code}: ${msg.message}`);
         if (msg.code === "rate_limited") this.hud.toast("Slow down, nobody can read that fast.");
         if (msg.code === "no_goals") this.hud.toast("This scene has nothing to find.");
+        if (msg.code === "no_new_characters") {
+          this.hud.toast("The AI could not invent new characters, so familiar ones step in.");
+        }
         // Fatal errors are followed by a close with a matching code; onClose shows the screen.
         break;
     }

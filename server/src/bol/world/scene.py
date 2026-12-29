@@ -8,11 +8,13 @@ import math
 from pathlib import Path
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 MANIFEST_VERSION = 1
 
 Vec3 = tuple[float, float, float]
+Names = dict[str, dict[str, str]]
+"""Description by entity id and language."""
 
 
 class _Model(BaseModel):
@@ -116,6 +118,29 @@ class SceneManifest(_Model):
             if not self.grid.is_walkable(s.position[0], s.position[2]):
                 raise ValueError(f"spawn {s.id} is not on a walkable cell")
         return self
+
+    def named(self, names: Names, language: str) -> Self:
+        """The same scene with its objects and places named in another language. Anything without
+        a translation keeps its own description."""
+
+        def rename[E: SceneEntity](entities: list[E]) -> list[E]:
+            return [
+                e.model_copy(
+                    update={"description": names.get(e.id, {}).get(language, e.description)}
+                )
+                for e in entities
+            ]
+
+        return self.model_copy(
+            update={"objects": rename(self.objects), "places": rename(self.places)}
+        )
+
+
+def load_names(path: Path) -> Names:
+    """Translations written by hand next to the scene; a scene can do without."""
+    if not path.is_file():
+        return {}
+    return TypeAdapter(Names).validate_json(path.read_bytes())
 
 
 def load_manifest(path: Path) -> SceneManifest:

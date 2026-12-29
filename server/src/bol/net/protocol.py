@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -21,9 +22,17 @@ from pydantic import (
 
 from bol.game.goals import GoalKind
 from bol.game.round import EndReason
+from bol.game.settings import (
+    MAX_BOTS,
+    MAX_CHARACTER_CHARS,
+    MAX_CONTEXT_CHARS,
+    MAX_TONES,
+    Language,
+    Tone,
+)
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 
 
 class _Message(BaseModel):
@@ -59,6 +68,25 @@ DisplayName = Annotated[
 ChatText = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(_printable),
+]
+
+
+CharacterIdea = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CHARACTER_CHARS),
+    AfterValidator(_printable),
+]
+
+
+def _one_line(v: object) -> object:
+    return " ".join(v.split()) if isinstance(v, str) else v
+
+
+RoomContext = Annotated[
+    str,
+    BeforeValidator(_one_line),
+    StringConstraints(max_length=MAX_CONTEXT_CHARS),
     AfterValidator(_printable),
 ]
 
@@ -102,6 +130,17 @@ class MoveMsg(_Message):
         return v
 
 
+class ConfigureMsg(_Message):
+    """The host sets up the next round, any time none is running."""
+
+    type: Literal["configure"] = "configure"
+    tones: list[Tone] = Field(max_length=MAX_TONES)
+    bot_count: int = Field(ge=0, le=MAX_BOTS)
+    characters: list[CharacterIdea] = Field(
+        max_length=MAX_BOTS, description="Ideas for characters; the others are invented"
+    )
+
+
 class StartMsg(_Message):
     """The host starts a round, from the lobby or again after the podium."""
 
@@ -139,7 +178,9 @@ class TypingMsg(_Message):
     active: bool
 
 
-AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg
+AnyClientMessage = (
+    JoinMsg | MoveMsg | ConfigureMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg
+)
 ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
 client_message_adapter: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
 
@@ -214,6 +255,18 @@ class CorrectionMsg(_Message):
     position: Vec3
     rotation: float
     reason: Literal["too_fast", "not_walkable", "respawn"]
+
+
+class SettingsMsg(_Message):
+    """What the room and its next round are about, sent on joining and on every change."""
+
+    type: Literal["settings"] = "settings"
+    language: Language = Field(description="What the bots speak")
+    context: str = Field(description="The story of the room; empty for none")
+    tones: list[Tone]
+    bot_count: int
+    max_bots: int = Field(description="0 when this server has no bots")
+    characters: list[str] = Field(description="The host's ideas. Empty for everyone else")
 
 
 class Standing(_Message):
@@ -311,6 +364,7 @@ ErrorCode = Literal[
     "round_running",
     "no_goals",
     "rate_limited",
+    "no_new_characters",
 ]
 
 
@@ -326,6 +380,7 @@ ServerMessage = Annotated[
     | PlayerLeftMsg
     | SnapshotMsg
     | CorrectionMsg
+    | SettingsMsg
     | RoundMsg
     | GoalMsg
     | InteractionMsg

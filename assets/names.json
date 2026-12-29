@@ -1,0 +1,42 @@
+{
+  "obj_book": {
+    "fr": "un livre en cuir rouge",
+    "es": "un libro de cuero rojo",
+    "de": "ein rotes Lederbuch",
+    "it": "un libro di pelle rossa",
+    "pt": "um livro de couro vermelho",
+    "nl": "een rood leren boek"
+  },
+  "obj_key": {
+    "fr": "une lourde clé en fer",
+    "es": "una pesada llave de hierro",
+    "de": "ein schwerer Eisenschlüssel",
+    "it": "una pesante chiave di ferro",
+    "pt": "uma chave de ferro pesada",
+    "nl": "een zware ijzeren sleutel"
+  },
+  "obj_lantern": {
+    "fr": "une lanterne en laiton cabossée",
+    "es": "un farol de latón abollado",
+    "de": "eine verbeulte Messinglaterne",
+    "it": "una lanterna di ottone ammaccata",
+    "pt": "uma lanterna de latão amolgada",
+    "nl": "een gedeukte koperen lantaarn"
+  },
+  "place_pond": {
+    "fr": "l'étang tranquille",
+    "es": "el estanque tranquilo",
+    "de": "der stille Teich",
+    "it": "lo stagno immobile",
+    "pt": "o lago tranquilo",
+    "nl": "de stille vijver"
+  },
+  "place_well": {
+    "fr": "le vieux puits en pierre",
+    "es": "el viejo pozo de piedra",
+    "de": "der alte Steinbrunnen",
+    "it": "il vecchio pozzo di pietra",
+    "pt": "o velho poço de pedra",
+    "nl": "de oude stenen put"
+  }
+}

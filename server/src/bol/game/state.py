@@ -1,7 +1,5 @@
-"""Round state machine states: ``LOBBY`` → ``PLAYING`` → ``ENDED`` → ``PLAYING`` (play again).
-
-``GENERATING`` sits between ``LOBBY`` and ``PLAYING`` once bots need personalities (milestone 4).
-"""
+"""Round state machine: ``LOBBY`` → ``GENERATING`` → ``PLAYING`` → ``ENDED``, then again from
+``GENERATING``, where goals are dealt and characters are invented. It is skipped without bots."""
 
 from enum import StrEnum
 

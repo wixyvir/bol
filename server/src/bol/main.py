@@ -14,11 +14,12 @@ from bol import __version__
 from bol.bots.crew import BotService
 from bol.config import Settings, get_settings
 from bol.game.manager import RoomManager
+from bol.game.settings import Language
 from bol.llm.client import LLM, OpenAILLM
 from bol.llm.log import CallLog
 from bol.llm.scheduler import LLMScheduler
 from bol.net import http, ws
-from bol.world.scene import SceneManifest, load_manifest
+from bol.world.scene import SceneManifest, load_manifest, load_names
 
 log = logging.getLogger("bol")
 
@@ -29,11 +30,12 @@ def create_app(settings: Settings | None = None, llm: LLM | None = None) -> Fast
     scene_glb = settings.assets_dir / "scene.glb"
     scene_json = settings.assets_dir / "scene.json"
     scene = load_manifest(scene_json)  # fail fast at startup on a broken manifest
+    names = load_names(settings.assets_dir / "names.json")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         bots = _bot_service(settings, scene, llm)
-        rooms = RoomManager(settings, scene, bots=bots)
+        rooms = RoomManager(settings, scene, bots=bots, names=names)
         app.state.rooms = rooms
         app.state.settings = settings
         rooms.start()
@@ -52,8 +54,8 @@ def create_app(settings: Settings | None = None, llm: LLM | None = None) -> Fast
         return FileResponse(scene_glb, media_type="model/gltf-binary")
 
     @app.get("/scene.json", include_in_schema=False)
-    async def scene_manifest() -> FileResponse:
-        return FileResponse(scene_json, media_type="application/json")
+    async def scene_manifest(language: Language = "en") -> SceneManifest:
+        return scene.named(names, language)
 
     _mount_client(app, settings)
     return app
@@ -68,17 +70,21 @@ def _bot_service(settings: Settings, scene: SceneManifest, llm: LLM | None) -> B
             log.warning("LLM_API_KEY is not set: rounds are played without bots")
             return None
         llm = OpenAILLM(config)
-        log.info("%d bots per round, using %s", settings.bot_count, config.model)
+        log.info(
+            "%d bots per round unless the host decides otherwise, using %s",
+            settings.bot_count,
+            config.model,
+        )
     call_log = CallLog(Path(config.log_path)) if config.log_path else None
     description = settings.assets_dir / "scene.md"
     return BotService(
         LLMScheduler(llm, config.max_parallel, config.deadline_s, call_log),
         scene,
         description.read_text(encoding="utf-8").strip() if description.is_file() else scene.name,
-        settings.bot_count,
         settings.bot_carry_limit_s,
         settings.bot_debug,
         settings.bot_pace,
+        settings.bot_casting_timeout_s,
     )
 
 

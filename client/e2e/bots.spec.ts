@@ -56,3 +56,46 @@ test("bots join the round, wander about and answer a player", async ({ browser, 
   await ana.walkTo(ana.whereIs(bot.id)!, 4);
   await ana.page.screenshot({ path: testInfo.outputPath("bots.png") });
 });
+
+test("the host sets the scene: language, context, mood, ten bots", async ({ browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const context = "Un village de pêcheurs, au lendemain de la tempête. Tout le monde est à cran.";
+  const lobby = await (await browser.newContext({ locale: "fr-FR" })).newPage();
+  await lobby.goto("/");
+  await expect(lobby.getByLabel("Language of the characters")).toHaveValue("fr"); // from the browser
+  await lobby.getByLabel("Context").fill(context);
+  await lobby.screenshot({ path: testInfo.outputPath("create.png") });
+  await lobby.getByRole("button", { name: "Create a room" }).click();
+  await expect(lobby.locator(".panel .context")).toHaveText(context);
+  await expect(lobby.locator(".panel")).toContainText("Français");
+  const path = new URL(lobby.url()).pathname;
+
+  const ana = await Player.join(browser, path, "Ana");
+  const ben = await Player.join(browser, path, "Ben");
+  await expect(ben.page.locator(".room .context")).toHaveText(context);
+  await expect(ben.page.locator(".settings > p")).toHaveText("3 AI bots · mood: any");
+  await expect(ben.page.locator(".chip:visible")).toHaveCount(0);
+
+  await ana.page.getByRole("button", { name: "scary" }).click();
+  await ana.page.getByRole("button", { name: "absurd" }).click();
+  await ana.page.getByLabel("AI bots").fill("10");
+  await ana.page.getByText("Your own characters").click();
+  await ana.page.getByLabel("Character ideas").fill("un pirate qui a peur de l'eau");
+  await ana.page.screenshot({ path: testInfo.outputPath("settings.png") });
+  await ana.page.getByRole("button", { name: "Start the round" }).click();
+  await expect(ben.page.locator(".card.round")).toContainText("inventing this round's characters");
+  const last = ben.messages.filter((m) => m.type === "settings").at(-1);
+  expect(last).toMatchObject({ tones: ["scary", "absurd"], bot_count: 10, characters: [] });
+
+  expect(ana.messages.filter((m) => m.type === "settings").at(-1)).toMatchObject({
+    characters: ["un pirate qui a peur de l'eau"], // clicking Start also saves what was being typed
+  });
+
+  await expect(ana.page.locator(".players .tag.bot")).toHaveCount(10);
+  await expect(ana.page.locator(".timer")).toBeVisible();
+  await expect(ana.page.locator(".goal")).toContainText("Votre objectif secret");
+  const names = ana.messages.flatMap((m) => (m.type === "player_joined" ? [m.player.name] : []));
+  expect(new Set(names).size).toBe(11); // Ben and ten different characters
+  await expect.poll(() => ana.messages.some((m) => m.type === "chat"), { timeout: 30_000 }).toBe(true);
+  await ana.page.screenshot({ path: testInfo.outputPath("ten-bots.png") });
+});

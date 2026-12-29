@@ -7,10 +7,10 @@ mislead or lie.
 - Product requirements: [docs/prd.md](docs/prd.md)
 - Technical architecture and milestones: [docs/architecture.md](docs/architecture.md)
 
-**Status: milestone 3, first bots.** Players join from a shared link, get a secret goal each,
+**Status: milestone 4, full prototype.** Players join from a shared link, get a secret goal each,
 carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
-Three bots with hand-written personalities live in the scene, each with a secret of its own.
-Generated personalities and up to 10 bots come in milestone 4.
+Up to 10 bots live in the scene, each with a secret of its own. The AI invents new ones for every
+round, from the room's story and the mood the host picks. Voice comes in milestone 5.
 
 ## Layout
 
@@ -19,15 +19,15 @@ server/          Python 3.12, FastAPI + asyncio: rooms, game logic, bots
   src/bol/net/     WebSocket endpoint, HTTP API, protocol models (Pydantic)
   src/bol/game/    rooms, room registry, rounds, goals
   src/bol/world/   scene manifest, walkable grid, pathfinding
-  src/bol/bots/    bots: body, mind, senses, secrets, personalities, prompts
+  src/bol/bots/    bots: body, mind, senses, secrets, casting, prompts
   src/bol/llm/     OpenAI-compatible client, call scheduler, call log
   tests/
 client/          TypeScript + Three.js, built with Vite
   src/protocol/    types generated from the server's Pydantic models
-assets/          scene.glb (rendered), scene.json (manifest read by server and client) and
-                 scene.md (description for the bots)
+assets/          scene.glb (rendered), scene.json (manifest read by server and client),
+                 scene.md (description for the bots) and names.json (translations)
 tools/           scene build scripts, protocol schema export, fake language model,
-                 round simulation
+                 round simulation, call log report
 docs/            PRD and architecture
 ```
 
@@ -47,8 +47,13 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, click **Create a room**, then open the room link in a second
-browser window (or send it to a friend on your network) and start the round.
+Open http://localhost:5173, pick the language the characters speak, write a context if you like
+(the story of your game: players read it, bots live in it) and click **Create a room**. Then open
+the room link in a second browser window, or send it to a friend on your network.
+
+Before each round, the host picks up to 3 moods, the number of bots, and optionally ideas for
+characters. The AI then takes a moment to invent them. The language and the context stay with the
+room.
 
 | Key | Action |
 |---|---|
@@ -73,8 +78,10 @@ LLM_API_KEY=your-mistral-key
 
 The default is Mistral Large 4 with low reasoning effort. For another provider or a local model,
 also set `LLM_BASE_URL` and `LLM_MODEL`, and `LLM_REASONING_EFFORT=` (empty) if it does not know
-that parameter. Expect 10 to 20 calls a minute with 3 bots: `tools/simulate_round.py` measures it
-on a simulated round with the stand-in below.
+that parameter. Expect 15 to 25 calls a minute, with 3 bots or 10: `tools/simulate_round.py`
+measures it on a simulated round with the stand-in below. `BOL_BOT_COUNT` is what the host starts
+from, 3 by default. If new characters take longer than `BOL_BOT_CASTING_TIMEOUT_S` (60), written
+ones play instead.
 
 No key at hand? A stand-in that answers by dice roll shows bots moving and talking, without sense:
 
@@ -90,8 +97,10 @@ as calm, 0.5 twice as lively.
 To tune bots, `BOL_BOT_DEBUG=true` shows what each one hides, plans and thinks on every player's
 screen, and `LLM_LOG_PATH=bots.sqlite` records every prompt, answer, latency and token count. The
 log contains what players say near bots, so tell them, and delete it when you are done: nothing
-expires on its own. Only the account running the server can read it. Personalities are in
-`server/src/bol/bots/personalities.json`, prompts in `server/src/bol/bots/prompts/`.
+expires on its own. Only the account running the server can read it. After a playtest,
+`uv run --project server python tools/report_calls.py bots.sqlite` sums it up. Prompts, moods and
+inspirations are in `server/src/bol/bots/prompts/`, the written stand-in characters in
+`server/src/bol/bots/personalities.json`.
 
 ### Docker
 
@@ -153,6 +162,8 @@ After replacing `assets/scene.glb`, rebuild the manifest (a test fails if you fo
 uv run --project server --group tools python tools/build_scene.py
 ```
 
+Then translate the new descriptions in `assets/names.json` (a test lists what is missing).
+
 ## How it works
 
 - `POST /api/rooms` creates an in-memory room with a short id; the share link is `/r/{id}`.
@@ -177,8 +188,9 @@ uv run --project server --group tools python tools/build_scene.py
   the tab keeps a secret token from `welcome` and sends it in `join`. The round waits 30 seconds
   for a searcher who left before it can end without them. If the player you were looking for
   leaves, you get a new goal.
-- Bots join when a round starts, a random cast each time. Each guards a secret: something a
-  human is looking for, or a decoy. They are never told what players look for.
+- When the host starts, goals are dealt and one model call invents all characters; then the bots
+  join and the timer starts. Each guards a secret: something a human is looking for, a decoy, or
+  an aim of its own. They are never told what players look for.
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
   model only when something happens. A human who talks to a bot stops it and goes before every
   other call. You talk to a bot by standing next to it or saying its name.

@@ -34,6 +34,8 @@ def _for_typescript(node: object, keep_title: bool = False) -> None:
         if "prefixItems" in node:
             node["items"] = node.pop("prefixItems")
             node["additionalItems"] = False
+        else:
+            node.pop("maxItems", None)  # or a list becomes a union of tuples, one per length
         if not keep_title:
             node.pop("title", None)
         for key, value in node.items():

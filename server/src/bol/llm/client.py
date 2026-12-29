@@ -26,6 +26,9 @@ class LLMRequest:
     """Tool definitions in the OpenAI format. When given, the model must call at least one."""
     tags: Mapping[str, str] = field(default_factory=dict[str, str])
     """Who asks and why (round, bot, trigger). Only logged, never sent."""
+    max_tokens: int | None = None
+    timeout_s: float | None = None
+    """Override the configured limits, for the rare long answer."""
 
 
 @dataclass(frozen=True)
@@ -75,7 +78,8 @@ class OpenAILLM:
                     {"role": "system", "content": request.system},
                     {"role": "user", "content": request.user},
                 ],
-                max_tokens=self._settings.max_tokens,
+                max_tokens=request.max_tokens or self._settings.max_tokens,
+                timeout=request.timeout_s or self._settings.timeout_s,
                 tools=cast(Any, list(request.tools)) if request.tools else omit,
                 tool_choice="required" if request.tools else omit,
                 # Free text setting: each provider has its own list of accepted values.
