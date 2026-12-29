@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import type { Avatar } from "./avatar";
+import { BubbleLayer } from "./bubbles";
 
 /** Renderer, camera, lights and the static scene loaded from the GLB. */
 export class World {
@@ -10,9 +12,14 @@ export class World {
   /** ``obj_*`` nodes by id: live entities, positioned from server snapshots. */
   readonly objects = new Map<string, THREE.Object3D>();
   private readonly labels = new CSS2DRenderer();
+  private readonly bubbles: BubbleLayer;
   private readonly abort = new AbortController();
 
-  constructor(private readonly container: HTMLElement) {
+  /** ``findPanels`` returns the elements over the scene that speech bubbles must avoid. */
+  constructor(
+    private readonly container: HTMLElement,
+    findPanels: () => Iterable<Element>,
+  ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -20,6 +27,8 @@ export class World {
 
     this.labels.domElement.className = "labels";
     container.append(this.labels.domElement);
+    this.bubbles = new BubbleLayer(findPanels);
+    container.append(this.bubbles.root);
 
     const sky = new THREE.Color(0xa9d3f0);
     this.scene.background = sky;
@@ -50,6 +59,17 @@ export class World {
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.labels.domElement.remove();
+    this.bubbles.root.remove();
+  }
+
+  addAvatar(avatar: Avatar): void {
+    this.scene.add(avatar.root);
+    this.bubbles.add(avatar.bubble, avatar.bubbleAnchor);
+  }
+
+  removeAvatar(avatar: Avatar): void {
+    this.bubbles.remove(avatar.bubble);
+    avatar.dispose();
   }
 
   async loadScene(url: string): Promise<void> {
@@ -71,6 +91,7 @@ export class World {
   render(): void {
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
+    this.bubbles.render(this.camera, this.labels.getSize());
   }
 
   private resize(): void {

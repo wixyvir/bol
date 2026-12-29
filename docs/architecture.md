@@ -87,7 +87,7 @@ The server is the single source of truth for who is where, who holds what, who h
 | Client → server | `interact` | target id |
 | Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
-| Client → server | `typing` | whether the player is writing; repeated, expires after 6 s |
+| Client → server | `typing` | whether the player is writing, until a 5 s pause; an open chat box alone does not count. Repeated, expires after 6 s |
 | Server → client | `snapshot` | positions of all entities, held objects |
 | Server → client | `interaction` | what your `interact` did |
 | Server → client | `chat` | speaker, text, addressed to, suggested replies |
@@ -180,7 +180,7 @@ The scene is built once in Forma, exported as GLB, and a build script turns it i
 
 - Loads the GLB with Three.js `GLTFLoader` and maps `obj_*` nodes to live entities driven by server snapshots.
 - Third-person camera, WASD movement, and one interact key that targets the nearest entity in range.
-- HTML overlay for the private goal card, round timer, proximity chat log, speech bubbles above heads, a bot tag on name plates, and the end podium.
+- HTML overlay for the private goal card, round timer, proximity chat log, speech bubbles above heads (kept on screen and apart; at the edge, with a name, for a speaker out of view), a bot tag on name plates, and the end podium.
 - A debug overlay (dev only) that shows each bot's current plan and last LLM reasoning, which is the fastest way to tune personalities.
 
 ## Room settings and voice

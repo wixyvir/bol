@@ -38,9 +38,16 @@ test("bots join the round, wander about and answer a player", async ({ browser, 
   await replies.filter({ hasText: "Never mind." }).click();
   await expect(ana.page.locator(".chat-log")).toContainText(`Ana → ${bot.name} Never mind.`);
 
-  // While the chat box is open, nobody talks over the player.
+  // While they type, nobody talks over the player. An open chat box alone does not count.
   await expect(ana.page.locator(".chat-log")).toContainText("You ask me about “Never mind.”");
+  const typing = () => ana.sent.flatMap((m) => (m.type === "typing" ? [m.active] : []));
+  const quiet = typing().length;
   await ana.page.keyboard.press("Enter");
+  await expect(ana.page.getByLabel("Chat")).toBeFocused();
+  await ana.page.waitForTimeout(1000);
+  expect(typing()).toHaveLength(quiet);
+  await ana.page.keyboard.type("well, ");
+  await expect.poll(() => typing().at(-1)).toBe(true);
   await ana.page.waitForTimeout(500); // whatever was on its way has arrived
   const heard = ana.messages.filter((m) => m.type === "chat").length;
   for (const word of ["let ", "me ", "think"]) {
@@ -48,6 +55,8 @@ test("bots join the round, wander about and answer a player", async ({ browser, 
     await ana.page.waitForTimeout(3000);
   }
   expect(ana.messages.filter((m) => m.type === "chat")).toHaveLength(heard);
+  await expect.poll(() => typing().at(-1), { timeout: 8000 }).toBe(false); // a pause, still focused
+  await expect(ana.page.getByLabel("Chat")).toBeFocused();
   await ana.page.keyboard.press("Escape");
 
   // The debug overlay, on for this server only, shows what every bot is up to.
@@ -55,6 +64,47 @@ test("bots join the round, wander about and answer a player", async ({ browser, 
   await expect(ana.page.locator(".debug")).toContainText("secret");
   await ana.walkTo(ana.whereIs(bot.id)!, 4);
   await ana.page.screenshot({ path: testInfo.outputPath("bots.png") });
+});
+
+test("every line has a bubble on screen, wherever its speaker is", async ({ browser, request }, testInfo) => {
+  test.setTimeout(90_000);
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const { page, messages } = await Player.join(browser, path, "Ana");
+  await page.getByRole("button", { name: "Start the round" }).click();
+  await expect(page.locator(".players .tag.bot")).toHaveCount(3);
+  const bots = messages.flatMap((m) => (m.type === "player_joined" ? [m.player.name] : []));
+
+  const ask = async (name: string) => {
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(`${name}, hello?`);
+    await page.keyboard.press("Enter");
+  };
+  const bubble = (name: string) => page.locator(`.bubble[data-who="${name}"]:visible`);
+  for (const name of bots) {
+    await ask(name);
+    await expect(bubble(name)).toContainText(`“${name}, hello?”`);
+  }
+  await page.screenshot({ path: testInfo.outputPath("bubbles.png") });
+  const boxes = await page.evaluate(() =>
+    [...document.querySelectorAll(".bubble:not([hidden]), .hud .card, .replies:not([hidden])")].map((e) => {
+      const { left, top, right, bottom } = e.getBoundingClientRect();
+      return { bubble: e.className.startsWith("bubble"), left, top, right, bottom };
+    }),
+  );
+  const bubbles = boxes.filter((b) => b.bubble);
+  expect(bubbles.length).toBeGreaterThanOrEqual(bots.length);
+  for (const b of bubbles) {
+    expect(b.left >= 0 && b.top >= 0 && b.right <= 960 && b.bottom <= 600).toBe(true);
+    const over = boxes.filter(
+      (o) => o !== b && o.left < b.right && b.left < o.right && o.top < b.bottom && b.top < o.bottom,
+    );
+    expect(over).toEqual([]);
+  }
+
+  // Asked again, a bot thinks without taking back what it said.
+  const last = bots.at(-1)!;
+  await ask(last);
+  await expect(page.locator(`.bubble.thinking[data-who="${last}"]`)).toContainText("You ask me about");
 });
 
 test("the host sets the scene: language, context, mood, ten bots", async ({ browser }, testInfo) => {

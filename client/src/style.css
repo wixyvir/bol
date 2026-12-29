@@ -9,7 +9,8 @@ html, body, #app { margin: 0; height: 100%; overflow: hidden; background: #a9d3f
 
 .stage { position: fixed; inset: 0; }
 .stage canvas { display: block; }
-.labels { position: absolute; inset: 0; pointer-events: none; }
+/* Isolated: name tags get their own z-index, which must not lift them above speech bubbles. */
+.labels { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 
 .screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(#a9d3f0, #6b9e4c); z-index: 10; }
 .hud .screen { background: rgb(0 0 0 / 0.45); }
@@ -54,8 +55,14 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .chat-log { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; overflow-wrap: anywhere; display: grid; gap: 0.15rem; }
 .chat-log .self strong { color: #3b6e2a; }
 .chat input { width: 100%; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 6px; }
-.bubble { background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
-.bubble.thinking { color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }
+.bubbles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.bubble { position: absolute; top: 0; left: 0; background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
+.bubble.thinking::after { content: "…"; display: block; color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }
+/* Who speaks, when the bubble is not right above them. Out of the flow: it must not change the size. */
+.bubble::before { position: absolute; bottom: calc(100% - 0.35rem); left: 0.4rem; max-width: calc(100% - 0.8rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #1d2a1f; color: white; font-size: 0.7rem; font-weight: 600; line-height: 1.1rem; padding: 0 0.4rem; border-radius: 6px; }
+.bubble[data-show="name"]::before { content: attr(data-who); }
+.bubble[data-show="left"]::before { content: "◂ " attr(data-who); }
+.bubble[data-show="right"]::before { content: attr(data-who) " ▸"; left: auto; right: 0.4rem; }
 @keyframes thinking { from { opacity: 0.45; } to { opacity: 1; } }
 
 .card.debug { top: 12px; right: 12px; width: min(20rem, 30vw); max-height: calc(100vh - 24px); overflow-y: auto; font-size: 0.75rem; display: grid; gap: 0.6rem; background: rgb(24 30 26 / 0.85); color: #e6efe4; }

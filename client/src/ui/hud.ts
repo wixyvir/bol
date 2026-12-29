@@ -89,6 +89,11 @@ export class Hud {
     ]);
   }
 
+  /** What covers the scene, for speech bubbles to keep clear of. */
+  panels(): Iterable<Element> {
+    return this.root.querySelectorAll(".card, .replies");
+  }
+
   setStatus(status: "connected" | "disconnected"): void {
     this.status.textContent = status;
     this.status.dataset.state = status;

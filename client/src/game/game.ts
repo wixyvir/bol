@@ -71,7 +71,7 @@ export class Game {
     private readonly roomId: string,
     private readonly language: Language,
   ) {
-    this.world = new World(container);
+    this.world = new World(container, () => this.hud.panels());
     this.controls = new Controls(this.world.renderer.domElement, (action) => this.onAction(action));
     this.hud = new Hud(roomId, {
       onStart: () => this.conn?.send({ type: "start" }),
@@ -105,9 +105,9 @@ export class Game {
     if (this.disposed) return;
     this.disposed = true;
     this.conn?.close();
-    for (const r of this.remotes.values()) r.avatar.dispose();
+    for (const r of this.remotes.values()) this.world.removeAvatar(r.avatar);
     this.remotes.clear();
-    this.self?.dispose();
+    if (this.self) this.world.removeAvatar(this.self);
     this.controls.dispose();
     this.world.dispose();
   }
@@ -124,8 +124,7 @@ export class Game {
         this.hud.setPlayers(this.playerList(), this.selfId);
         break;
       case "player_left":
-        this.remotes.get(msg.player_id)?.avatar.dispose();
-        this.remotes.delete(msg.player_id);
+        this.removeRemote(msg.player_id);
         this.hud.debug.remove(msg.player_id);
         this.hud.replies.speakerLeft(msg.player_id);
         this.hostChanged(msg.new_host_id);
@@ -156,7 +155,7 @@ export class Game {
       case "chat": {
         this.hud.addChat(msg, this.selfId, msg.to ? this.nameOf(msg.to) : undefined);
         const avatar = msg.speaker_id === this.selfId ? this.self : this.remotes.get(msg.speaker_id)?.avatar;
-        avatar?.say(msg.text);
+        avatar?.bubble.say(msg.text);
         break;
       }
       case "bot_debug":
@@ -183,7 +182,7 @@ export class Game {
     this.rot = msg.spawn.rotation;
     const me = msg.players.find((p) => p.id === msg.player_id);
     this.self = new Avatar(msg.player_id, me?.name ?? "you", { isSelf: true });
-    this.world.scene.add(this.self.root);
+    this.world.addAvatar(this.self);
     for (const p of msg.players) if (p.id !== this.selfId) this.addRemote(p);
     this.selfInfo = me;
     this.hud.setPlayers(this.playerList(), this.selfId);
@@ -195,7 +194,7 @@ export class Game {
     for (const e of msg.entities) {
       const remote = this.remotes.get(e.id);
       remote?.poses.push(msg.server_time, e);
-      remote?.avatar.setThinking(e.thinking);
+      remote?.avatar.bubble.setThinking(e.thinking);
     }
     this.objects = msg.objects;
   }
@@ -296,8 +295,14 @@ export class Game {
     if (this.remotes.has(info.id)) return;
     const avatar = new Avatar(info.id, info.name, { isBot: info.kind === "bot" });
     avatar.root.visible = false; // until its first snapshot arrives
-    this.world.scene.add(avatar.root);
+    this.world.addAvatar(avatar);
     this.remotes.set(info.id, { info, avatar, poses: new PoseBuffer() });
+  }
+
+  private removeRemote(id: string): void {
+    const remote = this.remotes.get(id);
+    if (remote) this.world.removeAvatar(remote.avatar);
+    this.remotes.delete(id);
   }
 
   private hostChanged(hostId: string | null): void {

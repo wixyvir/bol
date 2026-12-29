@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, type Browser, type Page } from "@playwright/test";
-import type { ServerMessage, SnapshotMsg } from "../src/protocol";
+import type { ClientMessage, ServerMessage, SnapshotMsg } from "../src/protocol";
 import { WalkGrid, type SceneManifest } from "../src/game/walkgrid";
 
 type Point = [number, number];
@@ -11,18 +11,24 @@ const grid = new WalkGrid(scene.grid);
 /** A player in their own browser, plus what the server told them. */
 export class Player {
   readonly messages: ServerMessage[] = [];
+  /** What the client sent, moves left out. */
+  readonly sent: ClientMessage[] = [];
   private snapshot: SnapshotMsg | undefined;
   private id = "";
 
   private constructor(readonly page: Page) {
-    page.on("websocket", (ws) =>
+    page.on("websocket", (ws) => {
+      ws.on("framesent", ({ payload }) => {
+        const msg = JSON.parse(String(payload)) as ClientMessage;
+        if (msg.type !== "move") this.sent.push(msg);
+      });
       ws.on("framereceived", ({ payload }) => {
         const msg = JSON.parse(String(payload)) as ServerMessage;
         if (msg.type === "snapshot") this.snapshot = msg;
         else this.messages.push(msg);
         if (msg.type === "welcome") this.id = msg.player_id;
-      }),
-    );
+      });
+    });
   }
 
   static async join(browser: Browser, url: string, name: string): Promise<Player> {
