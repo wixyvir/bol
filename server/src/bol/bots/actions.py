@@ -5,9 +5,9 @@ sends back. Whether an action makes sense in the world is checked later, by the 
 """
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from bol.llm.client import ToolCall
 
@@ -29,6 +29,19 @@ class Say(Action):
         min_length=1, description="One or two short sentences, 200 characters at most"
     )
     to: str | None = Field(default=None, description="Id of the player you are talking to, if any")
+    replies: list[str] = Field(
+        default=[],
+        description="When you talk to a human: 2 or 3 short answers they could give, for them to "
+        "pick from. Written as they would say them, in their language, each going another way",
+    )
+
+    @field_validator("replies", mode="before")
+    @classmethod
+    def _only_texts(cls, v: object) -> list[str]:
+        """Suggestions are a bonus: a malformed list must not cost the line itself."""
+        return (
+            [r for r in cast(list[object], v) if isinstance(r, str)] if isinstance(v, list) else []
+        )
 
 
 class MoveTo(Action):

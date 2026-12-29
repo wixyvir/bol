@@ -81,6 +81,14 @@
               "type": "null"
             }
           ]
+        },
+        "suggestions": {
+          "default": [],
+          "description": "Replies to offer. Only sent to the player a bot talks to",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -88,7 +96,8 @@
         "speaker_id",
         "speaker_name",
         "text",
-        "to"
+        "to",
+        "suggestions"
       ],
       "title": "ChatMsg",
       "type": "object"
@@ -790,6 +799,26 @@
       "title": "StartMsg",
       "type": "object"
     },
+    "TypingMsg": {
+      "additionalProperties": false,
+      "description": "The player is writing a chat message. Repeated every few seconds while they are, since it\nexpires on its own; bots nearby wait for them.",
+      "properties": {
+        "type": {
+          "const": "typing",
+          "default": "typing",
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "active"
+      ],
+      "title": "TypingMsg",
+      "type": "object"
+    },
     "WelcomeMsg": {
       "additionalProperties": false,
       "description": "Sent once after a successful ``join``.",
@@ -800,7 +829,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 3,
+          "default": 4,
           "type": "integer"
         },
         "room_id": {
@@ -854,7 +883,7 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v3. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v4. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
@@ -864,7 +893,8 @@
           "join": "#/$defs/JoinMsg",
           "move": "#/$defs/MoveMsg",
           "say": "#/$defs/SayMsg",
-          "start": "#/$defs/StartMsg"
+          "start": "#/$defs/StartMsg",
+          "typing": "#/$defs/TypingMsg"
         },
         "propertyName": "type"
       },
@@ -886,6 +916,9 @@
         },
         {
           "$ref": "#/$defs/SayMsg"
+        },
+        {
+          "$ref": "#/$defs/TypingMsg"
         }
       ]
     },

@@ -7,10 +7,10 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v3. Generated, do not edit.
+ * BOL WebSocket protocol v4. Generated, do not edit.
  */
 export interface Protocol {
-  client: JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg;
+  client: JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg;
   server:
     | WelcomeMsg
     | PlayerJoinedMsg
@@ -103,6 +103,17 @@ export interface SayMsg {
    * Player this is addressed to; others still hear
    */
   to: string | null;
+}
+/**
+ * The player is writing a chat message. Repeated every few seconds while they are, since it
+ * expires on its own; bots nearby wait for them.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "TypingMsg".
+ */
+export interface TypingMsg {
+  type: "typing";
+  active: boolean;
 }
 /**
  * Sent once after a successful ``join``.
@@ -332,6 +343,10 @@ export interface ChatMsg {
   speaker_name: string;
   text: string;
   to: string | null;
+  /**
+   * Replies to offer. Only sent to the player a bot talks to
+   */
+  suggestions: string[];
 }
 /**
  * A bot's mind laid bare, twice a second. Only sent when the server runs with

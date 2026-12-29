@@ -21,6 +21,7 @@ from bol.net.protocol import (
     MoveMsg,
     SayMsg,
     StartMsg,
+    TypingMsg,
     client_message_adapter,
 )
 
@@ -107,6 +108,8 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
                     room.drop(player.id)
                 case SayMsg():
                     room.say(player.id, msg.text, msg.to)
+                case TypingMsg():
+                    room.set_typing(player.id, msg.active)
                 case JoinMsg():
                     outbox.send(ErrorMsg(code="already_joined", message="already joined"))
 

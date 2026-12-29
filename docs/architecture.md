@@ -86,9 +86,10 @@ The server is the single source of truth for who is where, who holds what, who h
 | Client → server | `interact` | target id |
 | Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
+| Client → server | `typing` | whether the player is writing; repeated, expires after 6 s |
 | Server → client | `snapshot` | positions of all entities, held objects |
 | Server → client | `interaction` | what your `interact` did |
-| Server → client | `chat` | speaker, text, addressed to |
+| Server → client | `chat` | speaker, text, addressed to, suggested replies |
 | Server → client | `goal` | your private goal |
 | Server → client | `round` | state, timer, finishers, podium |
 
@@ -126,6 +127,10 @@ As built in milestone 3, each tool also takes an optional private `thought` (sho
 overlay), and `move_to` accepts `hiding_spot`, a quiet place the server picks. A bot must put an
 object down after 45 seconds, because objects cannot be taken from their holder. Chatter between
 bots is remembered but only wakes the bot it is addressed to, a few times in a row at most.
+
+After the first playtest, bots were slowed down to human speed (`bots/floor.py`): they take turns,
+leave time to read and reply, and wait for a player who is typing. `say` also takes `replies`, up to
+three answers the player can pick instead of typing.
 
 **LLM scheduler**
 

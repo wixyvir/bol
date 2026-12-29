@@ -1,4 +1,4 @@
-export type Action = "interact" | "drop" | "chat";
+export type Action = "interact" | "drop" | "chat" | "reply1" | "reply2" | "reply3";
 
 // Physical keys (``code``), so movement works on AZERTY; E and F sit in the same place on both.
 const ACTIONS: Record<string, Action> = {
@@ -6,13 +6,16 @@ const ACTIONS: Record<string, Action> = {
   KeyF: "drop",
   Enter: "chat",
   NumpadEnter: "chat",
+  Digit1: "reply1",
+  Digit2: "reply2",
+  Digit3: "reply3",
 };
 
 /**
  * Keyboard and mouse input for a third-person camera.
  *
  * WASD / arrows move relative to where the camera looks. Click the canvas to capture the mouse
- * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F and Enter are actions.
+ * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F, Enter and 1 to 3 are actions.
  */
 export class Controls {
   yaw = Math.PI; // camera starts behind the avatar, looking towards +Z

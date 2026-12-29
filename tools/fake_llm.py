@@ -33,7 +33,16 @@ def decide(situation: str, rng: random.Random) -> list[tuple[str, dict[str, Any]
     if "answer them with say" in happened:
         heard = re.findall(r'^- (.+) said to you: "(.*)"$', happened, re.MULTILINE)
         who, what = heard[-1] if heard else ("", "that")
-        return [("say", {"text": f"You ask me about “{what[:80]}”? Who knows.", "to": who})]
+        return [
+            (
+                "say",
+                {
+                    "text": f"You ask me about “{what[:80]}”? Who knows.",
+                    "to": who,
+                    "replies": ["You know more than that.", "Never mind.", "Who might know?"],
+                },
+            )
+        ]
     around = situation.split("# What you remember")[0]
     carrying = "You carry nothing." not in around
     objects = re.findall(r"\((obj_\w+)\): \d+ m away", around)

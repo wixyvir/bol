@@ -1,6 +1,7 @@
 """Bots in a room: perception, plans, interrupts and secrets, with a scripted model."""
 
 import asyncio
+import itertools
 import json
 import random
 from collections.abc import Callable
@@ -9,7 +10,8 @@ from typing import Any
 import pytest
 
 from bol.bots import bot as bot_module
-from bol.bots.actions import InvalidActionError, parse_action
+from bol.bots.actions import InvalidActionError, Say, parse_action
+from bol.bots.body import Speak, Walk
 from bol.bots.bot import Bot
 from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.crew import BotCrew, BotService
@@ -58,7 +60,7 @@ class ScriptedLLM:
 class Stage:
     """A round with one human and one bot (by default) that only think when told to."""
 
-    def __init__(self, bots: int = 1, debug: bool = False) -> None:
+    def __init__(self, bots: int = 1, debug: bool = False, pace: float = 1.0) -> None:
         self.clock = FakeClock()
         self.llm = ScriptedLLM()
         scene = game_scene()
@@ -73,7 +75,7 @@ class Stage:
             rng=random.Random(3),
         )
         service = BotService(
-            LLMScheduler(self.llm, 5, 30), scene, "A test floor.", bots, 20, debug=debug
+            LLMScheduler(self.llm, 5, 30), scene, "A test floor.", bots, 20, debug=debug, pace=pace
         )
         service.attach(self.room)
         self.out = FakeOutbox()
@@ -216,7 +218,7 @@ async def test_what_the_model_invents_is_ignored() -> None:
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
     assert s.said() == ["Still here. Really."]
-    assert s.out.of_type(ChatMsg)[-1].to is None, "still heard, addressed to nobody"
+    assert s.out.of_type(ChatMsg)[-1].to == s.ana.id, "it answers whoever asked"
 
 
 async def test_a_bot_puts_down_what_it_carried_for_too_long() -> None:
@@ -276,8 +278,8 @@ async def test_a_human_stops_the_bot_and_gets_an_answer() -> None:
     assert s.said() == ["Over there."]
     assert s.out.of_type(ChatMsg)[-1].to == s.ana.id, "names work as ids"
     assert not s.bot.thinking
-    await s.run(1)
-    assert s.bot.position == here, "it lingers"
+    await s.run(10)
+    assert s.bot.position == here, "it leaves time to read and reply"
     await s.run(6)
     assert s.bot.position != here, "then goes on with its plan"
 
@@ -309,7 +311,7 @@ async def test_who_is_addressed() -> None:
 
     def addressed(text: str, to: str | None = None) -> list[bool]:
         msg = ChatMsg(speaker_id=s.ana.id, speaker_name="Ana", text=text, to=to)
-        return [b._is_for_me(msg) for b in s.bots]  # pyright: ignore[reportPrivateUsage]
+        return [b.player.id in b._addressees(msg) for b in s.bots]  # pyright: ignore[reportPrivateUsage]
 
     assert addressed("hello") == [True, False], "the closest one"
     assert addressed(f"hey {far.player.name.upper()}!") == [False, True], "called by name"
@@ -405,7 +407,7 @@ async def test_prompts_do_not_depend_on_who_looks_for_what(
         monkeypatch.setattr("bol.game.room.assign_goals", deal)  # before secrets are dealt
         s.start()
         s.put(s.room.players[ben_id], 3.5, 1.5)
-        s.room.say(s.ana.id, "hi all", None)
+        s.room.say(s.ana.id, f"hi {', '.join(b.player.name for b in s.bots)}", None)
         await s.run(1)
         assert len(s.llm.requests) == 3
         texts = [r.system + r.user for r in s.llm.requests]
@@ -485,7 +487,7 @@ def test_action_validation() -> None:
 
 @pytest.mark.parametrize("length", [10, 199, 200, 201, 1000])
 def test_long_speech_is_cut_to_a_chat_line(length: int) -> None:
-    text = bot_module._speakable("word " * (length // 5) + "\x1b[0m")  # pyright: ignore[reportPrivateUsage]
+    text = bot_module._speakable("word " * (length // 5) + "\x1b[0m", 200)  # pyright: ignore[reportPrivateUsage]
     assert 0 < len(text) <= 200
     assert "\x1b" not in text
 
@@ -609,9 +611,9 @@ async def test_a_conversation_does_not_use_up_a_timed_step(step: str) -> None:
     s.llm.will(call("say", text="Yes?"))
     s.llm.hold.set()
     s.llm.requests.clear()
-    await s.run(15)  # 5 s of lingering, then 10 of the 20 s left
+    await s.run(28)  # about 12 s to read and reply, then most of the 20 s left
     assert s.llm.requests == []
-    await s.run(12)
+    await s.run(8)
     assert [r.tags["trigger"] for r in s.llm.requests] == ["plan_ended"]
 
 
@@ -645,3 +647,131 @@ async def test_names_shared_between_players_and_things() -> None:
     assert senses.resolve("place_well") == "place_well"
     assert senses.resolve("A lamp", senses.objects) == "obj_lamp"
     assert senses.resolve("A lamp", senses.players) == cy.id
+
+
+# ---------------------------------------------------------------------- pacing
+
+
+def chats(s: Stage) -> list[tuple[str, str]]:
+    return [(m.speaker_name, m.text) for m in s.out.of_type(ChatMsg) if m.speaker_id != s.ana.id]
+
+
+def wants_to_say(bot: Bot, text: str, to: str | None = None) -> None:
+    bot._body.say_next([Speak(text, to)])  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_bots_take_turns_and_leave_time_to_read_and_answer() -> None:
+    s = Stage(bots=3)
+    s.start()
+    for n, bot in enumerate(s.bots):
+        s.put(bot.player, 1.5 + n, 3.5)
+        wants_to_say(bot, "Do you want to see something?", s.ana.id)
+    names = [b.player.name for b in s.bots]
+    at: list[float] = []
+    for _ in range(60 * 20):
+        await s.run(0.05)
+        if len(chats(s)) > len(at):
+            at.append(s.clock.now)
+    assert [name for name, _ in chats(s)] == names, "first come, first served, nobody forgotten"
+    assert all(later - earlier >= 14 for earlier, later in itertools.pairwise(at))
+
+
+async def test_answering_one_bot_keeps_the_others_waiting() -> None:
+    s = Stage(bots=2)
+    s.start()
+    a, b = s.bots
+    s.put(a.player, 1.5, 3.5)
+    s.put(b.player, 3.5, 3.5)
+    wants_to_say(a, "Who are you?", s.ana.id)
+    await s.run(0.1)
+    wants_to_say(b, "Look at me!", s.ana.id)
+    await s.run(10)
+    s.llm.hold = asyncio.Event()
+    s.room.say(s.ana.id, "I am Ana", a.player.id)
+    await s.run(10)
+    assert len(chats(s)) == 1, "a is thinking of an answer: b still waits"
+    s.llm.will(call("say", text="Hello Ana."))
+    s.llm.hold.set()
+    await s.run(0.2)
+    assert chats(s)[-1] == (a.player.name, "Hello Ana."), "a does not queue behind b"
+
+
+async def test_a_line_nobody_had_time_for_is_dropped() -> None:
+    s = Stage()
+    s.start()
+    wants_to_say(s.bots[0], "Lovely evening.")
+    for _ in range(40):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(1)
+    s.room.set_typing(s.ana.id, False)
+    await s.run(5)
+    assert s.said() == []
+    assert "did not get to say" in s.bots[0]._memory.text()  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_a_bot_waits_while_a_human_types_to_it() -> None:
+    s = Stage()
+    s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.bots[0]._body.do([Walk("obj_lamp")])  # pyright: ignore[reportPrivateUsage]
+    s.room.set_typing(s.ana.id, True)
+    await s.run(0.3)
+    here = s.bot.position
+    for _ in range(10):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(3)
+    assert s.bot.position == here
+    await s.run(9)  # the client went silent: typing expires
+    assert s.bot.position != here
+
+
+async def test_humans_far_apart_do_not_hold_each_others_bots() -> None:
+    s = Stage(bots=2)
+    s.start()
+    far = FakeOutbox()
+    ben = s.room.join("Ben", far)
+    a, b = s.bots
+    s.put(a.player, 1.5, 3.5)
+    s.put(b.player, 101.5, 3.5)
+    s.put(ben, 101.5, 1.5)
+    s.room.set_typing(s.ana.id, True)
+    wants_to_say(a, "Hello?", s.ana.id)
+    wants_to_say(b, "Hello?", ben.id)
+    await s.run(0.2)
+    assert chats(s) == []
+    assert len(far.of_type(ChatMsg)) == 1
+
+
+async def test_only_the_addressee_gets_suggested_replies() -> None:
+    s = Stage()
+    s.start()
+    near = FakeOutbox()
+    s.put(s.room.join("Ben", near), 2.5, 1.5)
+    s.put(s.bot, 1.5, 3.5)
+    replies = ["Yes", "Yes", " ", "No\nway", "Who asks?", "Bye"]
+    s.llm.will(call("say", text="Lost?", to=s.ana.id, replies=replies))
+    s.room.say(s.ana.id, "hi", s.bot.id)
+    await s.run(0.2)
+    assert s.out.of_type(ChatMsg)[-1].suggestions == ["Yes", "No way", "Who asks?"]
+    assert near.of_type(ChatMsg)[-1].text == "Lost?"
+    assert near.of_type(ChatMsg)[-1].suggestions == []
+
+
+def test_malformed_suggestions_do_not_cost_the_line() -> None:
+    for bad in ("Yes", None, 3, {"a": 1}):
+        action = parse_action(call("say", text="Hi", replies=bad))
+        assert isinstance(action, Say) and action.replies == []
+
+
+async def test_pace_stretches_pauses() -> None:
+    async def second_line_after(pace: float) -> float:
+        s = Stage(pace=pace)
+        s.start()
+        for text in ("Second.", "First."):
+            wants_to_say(s.bots[0], text)
+        await s.run(0.1)
+        start = s.clock.now
+        await s.run(20, until=lambda: len(s.said()) == 2)
+        return s.clock.now - start
+
+    assert await second_line_after(2) == pytest.approx(2 * await second_line_after(1), abs=0.3)

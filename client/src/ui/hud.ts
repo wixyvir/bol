@@ -3,13 +3,15 @@ import { ChatBox } from "./chat";
 import { BotDebugPanel } from "./debug";
 import { el } from "./dom";
 import { clockText, endReasonText, ordinal } from "./format";
+import { SuggestedReplies } from "./replies";
 import { messageScreen } from "./screens";
 
 const TOAST_MS = 4000;
 
 export interface HudActions {
   onStart(): void;
-  onSay(text: string): void;
+  onSay(text: string, to: string | null): void;
+  onTyping(active: boolean): void;
   onChatDone(sent: boolean): void;
 }
 
@@ -24,6 +26,7 @@ export class Hud {
   private readonly toasts = el("div", { className: "toasts", attrs: { role: "status" } });
   private readonly chat: ChatBox;
   readonly debug = new BotDebugPanel();
+  readonly replies: SuggestedReplies;
   private podium: HTMLElement | undefined;
   private fatalShown = false;
 
@@ -48,7 +51,12 @@ export class Hud {
       );
       copy.blur(); // or the next Enter would press the button instead of opening the chat
     });
-    this.chat = new ChatBox(actions.onSay, actions.onChatDone);
+    this.chat = new ChatBox({
+      onSay: (text) => actions.onSay(text, null),
+      onTyping: actions.onTyping,
+      onDone: actions.onChatDone,
+    });
+    this.replies = new SuggestedReplies(actions.onSay);
     this.root = el("div", { className: "hud" }, [
       el("div", { className: "card room" }, [
         el("div", {}, [el("strong", { text: `Room ${roomId}` }), " ", this.status]),
@@ -57,13 +65,13 @@ export class Hud {
       ]),
       this.round,
       this.toasts,
-      this.chat.root,
+      el("div", { className: "talk" }, [this.replies.root, this.chat.root]),
       this.debug.root,
       el("div", { className: "bottom" }, [
         this.prompt,
         el("div", {
           className: "card help",
-          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat with anyone nearby, bots too · Esc to free the mouse",
+          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat with anyone nearby · 1 to 3 to pick a reply · Esc to free the mouse",
         }),
       ]),
     ]);
@@ -97,6 +105,7 @@ export class Hud {
     const ended = msg.state === "ended" && this.roundMsg?.state !== "ended";
     if (msg.state === "playing" && this.roundMsg?.state !== "playing") this.hidePodium();
     this.roundMsg = msg;
+    if (msg.state !== "playing") this.replies.clear();
     this.renderRound();
     if (ended) this.showPodium();
   }
@@ -192,6 +201,8 @@ export class Hud {
 
   addChat(msg: ChatMsg, selfId: string, addressee: string | undefined): void {
     this.chat.add(msg, selfId, addressee);
+    if (msg.speaker_id === selfId) this.replies.clear();
+    else if (msg.suggestions.length) this.replies.show(msg);
   }
 
   setPrompt(lines: string[]): void {

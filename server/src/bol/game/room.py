@@ -12,7 +12,7 @@ import math
 import random
 import secrets
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -51,6 +51,8 @@ SPAWN_CLEARANCE_M = 0.75
 REACH_SLACK_M = 0.5
 """Extra reach the server grants: clients see others ~100 ms late, so their "in range" lags."""
 DROP_DISTANCE_M = 0.6
+TYPING_TTL_S = 6.0
+"""Clients repeat ``typing`` every 3 s, so one lost connection never keeps bots waiting."""
 CHAT_BURST = 5
 CHAT_REFILL_S = 1.0
 """Chat rate limit: up to ``CHAT_BURST`` messages at once, then one per ``CHAT_REFILL_S``."""
@@ -107,6 +109,8 @@ class Player:
     kind: Literal["human", "bot"] = "human"
     thinking: bool = False
     """A bot is working out an answer to a human."""
+    typing_until: float = 0.0
+    """A human is writing a message; expires unless the client repeats it."""
 
     def info(self, host_id: str | None) -> PlayerInfo:
         return PlayerInfo(id=self.id, name=self.name, kind=self.kind, is_host=self.id == host_id)
@@ -600,9 +604,18 @@ class Room:
 
     # ------------------------------------------------------------------ proximity chat
 
-    def say(self, player_id: str, text: str, to: str | None = None) -> bool:
-        """Deliver a message to everyone within earshot, the speaker included."""
+    def set_typing(self, player_id: str, active: bool) -> None:
+        self.players[player_id].typing_until = self.clock() + TYPING_TTL_S if active else 0.0
+
+    def say(
+        self, player_id: str, text: str, to: str | None = None, suggestions: Sequence[str] = ()
+    ) -> bool:
+        """Deliver a message to everyone within earshot, the speaker included.
+
+        ``suggestions`` are replies for the addressee to pick from; nobody else gets them.
+        """
         speaker = self.players[player_id]
+        speaker.typing_until = 0.0
         now = self.clock()
         refill = (now - speaker.chat_at) / CHAT_REFILL_S
         speaker.chat_tokens = min(CHAT_BURST, speaker.chat_tokens + refill)
@@ -624,7 +637,10 @@ class Room:
             to=to if any(p.id == to for p in hearers) else None,
         )
         for p in hearers:
-            p.outbox.send(msg)
+            for_them = suggestions and p.id == msg.to
+            p.outbox.send(
+                msg.model_copy(update={"suggestions": list(suggestions)}) if for_them else msg
+            )
         return True
 
     def _refuse(self, player: Player, code: ErrorCode, message: str) -> Literal[False]:

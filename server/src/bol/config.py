@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     """Bots per round. They need a language model, see :class:`LLMSettings`."""
     bot_carry_limit_s: float = Field(default=45.0, gt=0)
     """How long a bot can hold an object before it has to put it down."""
+    bot_pace: float = Field(default=1.0, ge=0.25, le=5)
+    """Stretches the pauses bots make around humans: 2 is twice as calm, 0.5 twice as lively."""
     bot_debug: bool = False
     """Show every player what bots think and hide. For development only."""
     llm: LLMSettings = Field(default_factory=LLMSettings)

@@ -73,7 +73,8 @@ export class Game {
     this.controls = new Controls(this.world.renderer.domElement, (action) => this.onAction(action));
     this.hud = new Hud(roomId, {
       onStart: () => this.conn?.send({ type: "start" }),
-      onSay: (text) => this.conn?.send({ type: "say", text, to: null }),
+      onSay: (text, to) => this.conn?.send({ type: "say", text, to }),
+      onTyping: (active) => this.conn?.send({ type: "typing", active }),
       onChatDone: (sent) => {
         if (sent && this.relockAfterChat) this.controls.captureMouse();
       },
@@ -123,6 +124,7 @@ export class Game {
         this.remotes.get(msg.player_id)?.avatar.dispose();
         this.remotes.delete(msg.player_id);
         this.hud.debug.remove(msg.player_id);
+        this.hud.replies.speakerLeft(msg.player_id);
         this.hostChanged(msg.new_host_id);
         break;
       case "snapshot":
@@ -256,6 +258,15 @@ export class Game {
         break;
       case "drop":
         this.conn?.send({ type: "drop" });
+        break;
+      case "reply1":
+        this.hud.replies.pick(0);
+        break;
+      case "reply2":
+        this.hud.replies.pick(1);
+        break;
+      case "reply3":
+        this.hud.replies.pick(2);
         break;
       case "chat":
         this.relockAfterChat = this.controls.releaseMouse();

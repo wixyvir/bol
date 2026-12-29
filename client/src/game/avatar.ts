@@ -8,7 +8,9 @@ function colorFor(id: string): THREE.Color {
   return new THREE.Color().setHSL((h % 360) / 360, 0.55, 0.55);
 }
 
-const BUBBLE_MS = 6000;
+/** Bubbles stay long enough to be read: a base time plus some for every character. */
+const BUBBLE_MS = 4000;
+const BUBBLE_MS_PER_CHAR = 80;
 
 /** Low-poly avatar: body, head, a nose showing which way it faces, and a name tag. */
 export class Avatar {
@@ -69,7 +71,7 @@ export class Avatar {
     this.bubble.classList.remove("thinking");
     this.bubble.hidden = false;
     clearTimeout(this.bubbleTimer);
-    this.bubbleTimer = setTimeout(() => (this.bubble.hidden = true), BUBBLE_MS);
+    this.bubbleTimer = setTimeout(() => (this.bubble.hidden = true), BUBBLE_MS + text.length * BUBBLE_MS_PER_CHAR);
   }
 
   /** Dots while a bot works out its answer, replaced by what it says. */

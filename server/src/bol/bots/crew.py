@@ -6,6 +6,7 @@ from collections.abc import Collection
 
 from bol.bots.bot import Bot
 from bol.bots.counter_goals import assign_counter_goals
+from bol.bots.floor import Floor
 from bol.bots.personality import pick_personalities
 from bol.game.goals import Goal
 from bol.game.room import Room
@@ -29,6 +30,7 @@ class BotService:
         count: int,
         carry_limit_s: float = 45.0,
         debug: bool = False,
+        pace: float = 1.0,
     ) -> None:
         self.scheduler = scheduler
         self.navigator = Navigator(scene)
@@ -36,6 +38,7 @@ class BotService:
         self.count = count
         self.carry_limit_s = carry_limit_s
         self.debug = debug
+        self.pace = pace
 
     def attach(self, room: Room) -> None:
         room.bots = BotCrew(self, room)
@@ -62,6 +65,7 @@ class BotCrew:
         for bot in self._bots:
             self._room.remove_bot(bot.player.id)
         service = self._service
+        floor = Floor(self._room, service.pace)
         self._bots = [
             Bot(
                 self._room,
@@ -70,6 +74,8 @@ class BotCrew:
                 service.navigator,
                 self._rng,
                 service.carry_limit_s,
+                floor,
+                service.pace,
             )
             for personality in pick_personalities(service.count, self._rng)
         ]

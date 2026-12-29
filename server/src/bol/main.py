@@ -78,6 +78,7 @@ def _bot_service(settings: Settings, scene: SceneManifest, llm: LLM | None) -> B
         settings.bot_count,
         settings.bot_carry_limit_s,
         settings.bot_debug,
+        settings.bot_pace,
     )
 
 

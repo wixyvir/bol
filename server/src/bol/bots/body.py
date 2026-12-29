@@ -5,16 +5,19 @@ import random
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Protocol
 
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
 from bol.world.navigation import Navigator, Point
 
-WALK_SPEED = 2.5
+WALK_SPEED = 2.0
 """Metres per second. Players walk at 4.5, so nobody can be outrun forever."""
 FOLLOW_S = 30.0
 FOLLOW_M = 2.0
 REACH_M = 1.2
+HOLD_SPEECH_S = 30.0
+"""A bot that does not get a word in for this long drops what it wanted to say."""
 REPATH_M = 0.75
 """Plan a new path once the target has moved this far."""
 STROLL_AFTER_S = 5.0
@@ -61,6 +64,10 @@ class Wait:
 class Speak:
     text: str
     to: str | None
+    replies: tuple[str, ...] = ()
+    """Answers to suggest to the human it is said to."""
+    stay: bool = False
+    """Give them time to reply, even if it is not a question."""
 
 
 Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Wait
@@ -74,6 +81,18 @@ class PlanEnded:
     ok: bool
 
 
+class Voice(Protocol):
+    """How the body speaks: when it is the bot's turn, or not at all."""
+
+    def may_speak(self) -> bool: ...
+
+    def speak(self, speech: Speak) -> None: ...
+
+    def keep_quiet(self, speech: Speak) -> None:
+        """Give up on saying something."""
+        ...
+
+
 class Body:
     def __init__(
         self,
@@ -83,7 +102,9 @@ class Body:
         navigator: Navigator,
         rng: random.Random,
         carry_limit_s: float,
+        voice: Voice,
     ) -> None:
+        self._voice = voice
         self._room = room
         self._player = player
         self._senses = senses
@@ -91,6 +112,9 @@ class Body:
         self._rng = rng
         self._carry_limit_s = carry_limit_s
         self._plan: deque[Step] = deque()
+        self._unsaid: deque[Speak] = deque()
+        """Said as soon as it is the bot's turn, whatever the plan is doing."""
+        self._unsaid_since: float | None = None
         self._done: list[str] = []
         self._step_started: float | None = None
         self._path: list[Point] | None = None
@@ -107,22 +131,43 @@ class Body:
 
     @property
     def busy(self) -> bool:
-        return bool(self._plan)
+        return bool(self._plan or self._unsaid)
 
     def do(self, steps: Iterable[Step]) -> None:
         """Replace the current plan."""
+        self.hush()
         self._plan = deque(steps)
         self._done = []
         self._next_step()
+
+    def say_next(self, speeches: Iterable[Speak]) -> None:
+        """Say something as soon as possible, without touching the plan."""
+        self._unsaid.extend(speeches)
+
+    def hush(self) -> None:
+        """Drop what is still waiting to be said."""
+        planned = [s for s in self._plan if isinstance(s, Speak)]
+        for speech in (*self._unsaid, *planned):
+            self._voice.keep_quiet(speech)
+        self._unsaid.clear()
+        self._unsaid_since = None
+        if planned:
+            self._plan = deque(s for s in self._plan if not isinstance(s, Speak))
+            self._next_step()
+
+    @property
+    def attending(self) -> str | None:
+        """The player who has the bot's attention, if any."""
+        return self._attending
 
     def attend(self, player_id: str, until: float) -> None:
         """Stop, turn to someone and leave the plan on hold until then."""
         self._attending, self._attend_until = player_id, until
         self._path = None
 
-    def linger(self, until: float) -> None:
-        """Keep attending whoever has the bot's attention, but only until then."""
-        self._attend_until = until
+    def keep_attending(self, until: float) -> None:
+        """Attend the same player at least until then."""
+        self._attend_until = max(self._attend_until, until)
 
     def stop_attending(self) -> None:
         self._attending = None
@@ -158,15 +203,23 @@ class Body:
     def step(self, now: float, dt: float) -> tuple[PlanEnded | None, str | None]:
         """Advance the plan. Returns how it ended, if it did, and what got too heavy, if any."""
         tired = self._check_burden(now)
+        if self._unsaid:
+            if self._unsaid_since is None:
+                self._unsaid_since = now
+            if self._try_to_say(self._unsaid[0], self._unsaid_since, now):
+                self._unsaid.popleft()
+                self._unsaid_since = None
         if self._attending is not None:
             sighting = self._senses.players.get(self._attending)
             if sighting is not None and now < self._attend_until:
                 if sighting.position is not None:
                     self._face(sighting.position)
-                if self._step_started is not None:
-                    self._step_started += dt  # on hold: waiting and following do not run out
-                return None, tired
-            self._attending = None
+                if not self._plan or not isinstance(self._plan[0], Speak):
+                    if self._step_started is not None:
+                        self._step_started += dt  # on hold: waiting and following do not run out
+                    return None, tired
+            else:
+                self._attending = None
         if not self._plan:
             self._idle(now, dt)
             return None, tired
@@ -180,10 +233,10 @@ class Body:
             text = ", ".join([*self._done, result.text])
             self.do([])
             return PlanEnded(text, ok=False), tired
-        self._done.append(result.text)
-        self._plan.popleft()
+        if not isinstance(self._plan.popleft(), Speak):  # what it says, it remembers anyway
+            self._done.append(result.text)
         self._next_step()
-        if self._plan:
+        if self._plan or not self._done:
             return None, tired
         text, self._done = ", ".join(self._done), []
         return PlanEnded(text, ok=True), tired
@@ -200,9 +253,8 @@ class Body:
         match step:
             case Wait(seconds):
                 return PlanEnded("you waited a while", True) if now - started >= seconds else None
-            case Speak(text, to):
-                self._room.say(self._player.id, text, to)
-                return PlanEnded("you spoke", True)
+            case Speak():
+                return PlanEnded("", True) if self._try_to_say(step, started, now) else None
             case Drop():
                 held = self._room.held_object(self._player.id)
                 self._room.drop(self._player.id)
@@ -237,6 +289,16 @@ class Body:
                 return self._pick_up(object_id, now, dt)
             case Give(player_id):
                 return self._give(player_id, dt)
+
+    def _try_to_say(self, speech: Speak, since: float, now: float) -> bool:
+        """Say it if it is the bot's turn. True when it is dealt with, said or not."""
+        if self._voice.may_speak():
+            self._voice.speak(speech)
+        elif now - since >= HOLD_SPEECH_S:
+            self._voice.keep_quiet(speech)
+        else:
+            return False
+        return True
 
     def _pick_up(self, object_id: str, now: float, dt: float) -> PlanEnded | None:
         what = self._senses.name_of(object_id)

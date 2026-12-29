@@ -23,7 +23,7 @@ from bol.game.goals import GoalKind
 from bol.game.round import EndReason
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 
 
 class _Message(BaseModel):
@@ -131,7 +131,15 @@ class SayMsg(_Message):
     )
 
 
-AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg
+class TypingMsg(_Message):
+    """The player is writing a chat message. Repeated every few seconds while they are, since it
+    expires on its own; bots nearby wait for them."""
+
+    type: Literal["typing"] = "typing"
+    active: bool
+
+
+AnyClientMessage = JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg
 ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
 client_message_adapter: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
 
@@ -272,6 +280,9 @@ class ChatMsg(_Message):
     speaker_name: str
     text: str
     to: str | None
+    suggestions: list[str] = Field(
+        default=[], description="Replies to offer. Only sent to the player a bot talks to"
+    )
 
 
 class BotDebugMsg(_Message):
