@@ -76,7 +76,9 @@ def create_app(
 
     @app.get("/scene.glb", include_in_schema=False)
     async def scene_model() -> FileResponse:
-        return FileResponse(scene_glb, media_type="model/gltf-binary")
+        # Ask every time whether it changed: an old scene in a browser's cache breaks the game.
+        headers = {"Cache-Control": "no-cache"}
+        return FileResponse(scene_glb, media_type="model/gltf-binary", headers=headers)
 
     @app.get("/scene.json", include_in_schema=False)
     async def scene_manifest(language: Language = "en") -> SceneManifest:

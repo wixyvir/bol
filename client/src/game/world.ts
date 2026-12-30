@@ -98,7 +98,10 @@ export class World {
   }
 
   async loadScene(url: string): Promise<void> {
-    const gltf = await new GLTFLoader().loadAsync(url);
+    // Browsers reuse the file for days without asking: after an update that is the old scene.
+    const resp = await fetch(url, { cache: "no-cache" });
+    if (!resp.ok) throw new Error(`${url}: HTTP ${resp.status}`);
+    const gltf = await new GLTFLoader().parseAsync(await resp.arrayBuffer(), "");
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((node) => {
       const kind = node.name.split("_")[0]!;
@@ -145,8 +148,8 @@ export class World {
   }
 
   /** The same material without gloss: nothing here shines, and it is much cheaper to draw. */
-  private matte({ vertexColors, side }: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
-    return new THREE.MeshLambertMaterial({ vertexColors, side, flatShading: true });
+  private matte({ color, vertexColors, side }: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ color, vertexColors, side, flatShading: true });
   }
 
   /** Without a graphics card, shadows cost half of the frames: moving smoothly matters more. */

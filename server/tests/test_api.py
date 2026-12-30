@@ -80,7 +80,9 @@ def test_scene_names_come_in_the_language_of_the_room(client: TestClient) -> Non
 
 
 def test_scene_files_are_served(client: TestClient) -> None:
-    assert client.get("/scene.glb").content[:4] == b"glTF"
+    model = client.get("/scene.glb")
+    assert model.content[:4] == b"glTF"
+    assert model.headers["cache-control"] == "no-cache", "or browsers show the old scene"
     assert client.get("/scene.json").json()["version"] == 2
 
 
