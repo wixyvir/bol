@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeBubble, type Rect } from "../src/game/layout";
+import { isNear, placeBubble, type Rect } from "../src/game/layout";
 
 const view = { width: 1000, height: 600 };
 const size = { width: 200, height: 60 };
@@ -59,5 +59,13 @@ describe("placeBubble", () => {
   it("overlaps rather than vanishes when there is no room at all", () => {
     const place = placeBubble(at(500, 300), size, view, [{ left: 0, top: 0, ...view }]);
     expect(place).toMatchObject({ left: 400, top: 240 });
+  });
+});
+
+describe("isNear", () => {
+  it("tells when a bubble could belong to someone else", () => {
+    expect(isNear(at(500, 300), at(520, 290))).toBe(true);
+    expect(isNear(at(500, 300), at(700, 300))).toBe(false);
+    expect(isNear(at(500, 300), at(500, 300, false))).toBe(false);
   });
 });

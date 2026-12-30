@@ -17,7 +17,8 @@ FOLLOW_S = 30.0
 FOLLOW_M = 2.0
 REACH_M = 1.2
 HOLD_SPEECH_S = 30.0
-"""A bot that does not get a word in for this long drops what it wanted to say."""
+"""A bot that does not get a word in for this long drops what it wanted to say, unless
+somebody waits for it."""
 REPATH_M = 0.75
 """Plan a new path once the target has moved this far."""
 HIDE_S = 15.0
@@ -74,6 +75,8 @@ class Speak:
     """Give them time to reply, even if it is not a question."""
     leaving: bool = False
     """It does something right after, such as leading the way: only leave them time to read."""
+    answer: bool = False
+    """A human asked for it: it may come late, but it is never dropped."""
 
 
 Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Wait
@@ -90,7 +93,7 @@ class PlanEnded:
 class Voice(Protocol):
     """How the body speaks: when it is the bot's turn, or not at all."""
 
-    def may_speak(self) -> bool: ...
+    def may_speak(self, speech: Speak) -> bool: ...
 
     def speak(self, speech: Speak) -> None: ...
 
@@ -154,13 +157,18 @@ class Body:
         """Say something as soon as possible, without touching the plan."""
         self._unsaid.extend(speeches)
 
-    def hush(self) -> None:
-        """Drop what is still waiting to be said."""
+    def hush(self, asker: str | None = None) -> None:
+        """Drop what is still waiting to be said, except answers: people wait for those. Only
+        ``asker``, who has just said something new, gets a fresh answer instead."""
         planned = [s for s in self._plan if isinstance(s, Speak)]
-        for speech in (*self._unsaid, *planned):
-            self._voice.keep_quiet(speech)
-        self._unsaid.clear()
-        self._unsaid_since = None
+        waiting = [*self._unsaid, *planned]
+        kept = [s for s in waiting if s.answer and s.to != asker]
+        for speech in waiting:
+            if speech not in kept:
+                self._voice.keep_quiet(speech)
+        if not kept or not self._unsaid or kept[0] is not self._unsaid[0]:
+            self._unsaid_since = None
+        self._unsaid = deque(kept)
         if planned:
             self._plan = deque(s for s in self._plan if not isinstance(s, Speak))
             self._next_step()
@@ -305,9 +313,10 @@ class Body:
 
     def _try_to_say(self, speech: Speak, since: float, now: float) -> bool:
         """Say it if it is the bot's turn. True when it is dealt with, said or not."""
-        if self._voice.may_speak():
+        waited = now - since >= HOLD_SPEECH_S
+        if self._voice.may_speak(speech) or (waited and speech.answer):
             self._voice.speak(speech)
-        elif now - since >= HOLD_SPEECH_S:
+        elif waited:
             self._voice.keep_quiet(speech)
         else:
             return False

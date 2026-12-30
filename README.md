@@ -195,9 +195,10 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
   model only when something happens. A human who talks to a bot stops it and goes before every
   other call. You talk to a bot by standing next to it or saying its name.
-- Bots take turns. One that wants to speak waits until the players who would hear it have had time
-  to read the last line, are not typing, and are not talking with another bot. It drops the line
-  after 30 seconds. A bot that talks to you stays put, with time for you to read and reply.
+- Bots take turns. One that wants to speak waits until the player it talks to (or everyone near, if
+  it talks to nobody in particular) has had time to read the last line, is not typing, and is not
+  talking with another bot. It drops the line after 30 seconds, unless it is an answer: those skip
+  the queue and are always said. A bot that talks to you stays put, with time for you to read and reply.
 - Bots suggest up to 3 replies with what they say. They come from the same model call and only go
   to the player concerned.
 - Bots avoid repeating their last lines, do what they agree to (follow, lead the way, hand over an

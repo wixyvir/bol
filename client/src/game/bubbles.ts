@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { placeBubble, type Rect, type Size } from "./layout";
+import { type Anchor, isNear, placeBubble, type Rect, type Size } from "./layout";
 
 /**
  * How long a line stays: time to notice it and to think of an answer, plus reading time. Bots
@@ -94,16 +94,12 @@ export class BubbleLayer {
       return !bubble.root.hidden;
     });
     if (shown.length === 0) return;
+    const heads = new Map([...this.speakers].map(([b, anchor]) => [b, this.project(anchor, camera, view)]));
     const taken = [...this.measurePanels()];
     shown.sort(([a], [b]) => b.spokenAt - a.spokenAt); // the newest line gets the best place
-    for (const [bubble, anchor] of shown) {
-      const at = this.point.setFromMatrixPosition(anchor.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-      const inFront = at.z < -0.1;
-      const side = at.x;
-      at.applyMatrix4(camera.projectionMatrix);
-      const x = inFront ? ((at.x + 1) / 2) * view.width : side < 0 ? 0 : view.width;
-      const y = ((1 - at.y) / 2) * view.height;
-      const place = placeBubble({ x, y, inFront }, bubble.size, view, taken);
+    for (const [bubble] of shown) {
+      const head = heads.get(bubble)!;
+      const place = placeBubble(head, bubble.size, view, taken);
       const { root } = bubble;
       if (place.away && !bubble.hasText) {
         root.hidden = true; // dots alone are not worth a place at the edge
@@ -111,8 +107,19 @@ export class BubbleLayer {
       }
       taken.push(place);
       root.style.transform = `translate(${Math.round(place.left)}px, ${Math.round(place.top)}px)`;
-      root.dataset.show = place.away ?? (place.moved ? "name" : "");
+      const crowded = [...heads].some(([other, h]) => other !== bubble && isNear(h, head));
+      root.dataset.show = place.away ?? (place.moved || crowded ? "name" : "");
     }
+  }
+
+  private project(anchor: THREE.Object3D, camera: THREE.Camera, view: Size): Anchor {
+    if (!anchor.parent?.visible) return { x: 0, y: 0, inFront: false };
+    const at = this.point.setFromMatrixPosition(anchor.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+    const inFront = at.z < -0.1;
+    const side = at.x;
+    at.applyMatrix4(camera.projectionMatrix);
+    const x = inFront ? ((at.x + 1) / 2) * view.width : side < 0 ? 0 : view.width;
+    return { x, y: ((1 - at.y) / 2) * view.height, inFront };
   }
 
   private measurePanels(): Rect[] {

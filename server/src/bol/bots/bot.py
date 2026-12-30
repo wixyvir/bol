@@ -218,7 +218,7 @@ class Bot:
             if to_me:
                 self._asker = speaker.id
                 self._floor.asked(speaker, self.player, now)
-                self._body.hush()  # what it was about to say came before the question
+                self._body.hush(speaker.id)  # what it was about to say came before the question
                 self._body.attend(speaker.id, now + ANSWER_WAIT_S)
                 self._notice(Urgency.ADDRESSED, line)
             elif addressees:  # let them talk
@@ -431,7 +431,7 @@ class Bot:
         self._thought, self._actions = "", "(no answer from the model)"
         if trigger.urgency is Urgency.ADDRESSED:
             self._body.say_next(
-                [Speak(lost_thread(self._room.theme.language), self._asker, stay=True)]
+                [Speak(lost_thread(self._room.theme.language), self._asker, stay=True, answer=True)]
             )
 
     def _situation(self, trigger: Trigger) -> str:
@@ -446,8 +446,9 @@ class Bot:
         ]
         if trigger.urgency is Urgency.ADDRESSED:
             parts.append(
-                "Someone is talking to you and waiting: answer them with say. If they ask you to "
-                "do something and you agree, also do it now, with the tool for it."
+                "Someone is talking to you and waiting: answer them with say, each of them if "
+                "there are several. If they ask you to do something and you agree, also do it "
+                "now, with the tool for it."
             )
         elif self._body.busy:
             parts.append("What do you do, if anything? To carry on as before, call wait.")
@@ -500,6 +501,10 @@ class Bot:
 
         speeches = [s for s in steps if isinstance(s, Speak)]
         moves = [s for s in steps if not isinstance(s, Speak)]
+        if trigger.urgency is Urgency.ADDRESSED and speeches and not isinstance(steps[0], Speak):
+            # The plan is on hold while someone waits for an answer, so the answer comes first.
+            steps.remove(speeches[0])
+            steps.insert(0, speeches[0])
         carry_on = self._body.busy and trigger.urgency is not Urgency.PLAN_ENDED
         if moves and not (carry_on and all(isinstance(s, Wait) for s in moves)):
             if trigger.urgency is Urgency.ADDRESSED and not isinstance(moves[0], Wait):
@@ -521,12 +526,18 @@ class Bot:
         if to is None and trigger.urgency is Urgency.ADDRESSED:
             to = self._asker
         replies = [_speakable(r, MAX_REPLY_CHARS) for r in action.replies]
-        return Speak(text, to, tuple(dict.fromkeys(r for r in replies if r))[:MAX_REPLIES])
+        return Speak(
+            text,
+            to,
+            tuple(dict.fromkeys(r for r in replies if r))[:MAX_REPLIES],
+            answer=trigger.urgency is Urgency.ADDRESSED,
+        )
 
     # ------------------------------------------------------------------ voice
 
-    def may_speak(self) -> bool:
-        return self._floor.may_speak(self.player, self._room.clock())
+    def may_speak(self, speech: Speak) -> bool:
+        now = self._room.clock()
+        return self._floor.may_speak(self.player, speech.to, speech.answer, now)
 
     def speak(self, speech: Speak) -> None:
         now = self._room.clock()

@@ -31,6 +31,8 @@ const GAP = 16;
 /** Going down covers faces, so it has to be that much closer to be worth it. */
 const DOWN_COST = 2;
 const FAR = 40;
+const NEAR_X = 110;
+const NEAR_Y = 90;
 
 /**
  * A place for a bubble: above the speaker if possible, always inside the view, and clear of
@@ -66,6 +68,11 @@ export function placeBubble(anchor: Anchor, size: Size, view: Size, taken: reado
     away: outside ? (right ? "right" : "left") : undefined,
     moved: Math.abs(best.left + width / 2 - x) > width / 2 || Math.abs(best.top + height - y) > FAR,
   };
+}
+
+/** Whether two heads are so close on screen that a bubble could belong to either. */
+export function isNear(a: Anchor, b: Anchor): boolean {
+  return a.inFront && b.inFront && Math.abs(a.x - b.x) < NEAR_X && Math.abs(a.y - b.y) < NEAR_Y;
 }
 
 /** Move up or down past everything in the way; undefined when that leaves the view. */
