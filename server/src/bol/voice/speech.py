@@ -77,13 +77,13 @@ class SpeechService:
     def get(self, speech_id: str) -> Speech | None:
         return self._speeches.get(speech_id)
 
-    def say(self, text: str, language: str, voice: Callable[[], Awaitable[Voice | None]]) -> str:
+    def say(self, text: str, voice: Callable[[], Awaitable[Voice | None]]) -> str:
         """Start speaking, and return the id of the speech at once."""
         now = self._clock()
         self._speeches = {i: s for i, s in self._speeches.items() if now - s.at < KEEP_S}
         speech_id, speech = secrets.token_urlsafe(16), Speech(now)
         self._speeches[speech_id] = speech
-        task = asyncio.create_task(self._speak(speech, text, language, voice), name="speech")
+        task = asyncio.create_task(self._speak(speech, text, voice), name="speech")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return speech_id
@@ -92,7 +92,6 @@ class SpeechService:
         self,
         speech: Speech,
         text: str,
-        language: str,
         find_voice: Callable[[], Awaitable[Voice | None]],
     ) -> None:
         try:
@@ -100,7 +99,7 @@ class SpeechService:
                 voice = await find_voice()
                 if voice is None:
                     return
-                async with aclosing(self._synthesizer.speak(text, voice, language)) as audio:
+                async with aclosing(self._synthesizer.speak(text, voice)) as audio:
                     async for chunk in audio:
                         if limit.when() is not None:
                             limit.reschedule(None)
@@ -150,7 +149,7 @@ class CastVoices:
         async def voice() -> Voice | None:
             return self._cast(bot_id, gender, await self._service.voices())
 
-        return self._service.say(text, self._language, voice)
+        return self._service.say(text, voice)
 
     def _cast(self, bot_id: str, gender: str, voices: list[Voice]) -> Voice | None:
         if bot_id not in self._taken and voices:

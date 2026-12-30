@@ -242,6 +242,8 @@ talking on separately, and both start off. Other differences from the plan above
 - The voice list loads when the first line is spoken. The casting call picks "female" or "male" for
   each character; the server then prefers a voice nobody has, then a native one. Several room
   languages have only one or two native voices, so other bots speak with an accent.
+- Speech requests leave out the language, which Mistral then takes from the text: the API refused
+  French when it was named, although the docs list it.
 - Names of players and bots are given to the transcriber, because saying a name is how to call a bot.
 - Limits: 20 s per talk, audio no faster than real time, 400 characters.
 

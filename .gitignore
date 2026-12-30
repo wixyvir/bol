@@ -27,3 +27,6 @@ client/playwright-report/
 # Bot call logs (they contain chat)
 *.sqlite
 *.sqlite-journal
+
+# Written by tools/check_voice.py
+voice-check.wav

@@ -59,7 +59,6 @@ test("each player chooses whether to hear bots and whether to talk", async ({ br
   expect(ben.messages.some((m) => m.type === "chat" && m.speech_id !== null)).toBe(false);
 
   // Ana talks: her words are a chat message like any other, for Ben too.
-  await ana.page.context().grantPermissions(["microphone"]);
   await talk.click();
   await expect(talk).toHaveText("Talk: hold V");
   await ana.page.waitForTimeout(500);
@@ -89,7 +88,11 @@ test("each player chooses whether to hear bots and whether to talk", async ({ br
 
 test("without permission for the microphone, the player is told and types on", async ({ browser, request }) => {
   const { path } = (await (await request.post(`${withVoice}/api/rooms`)).json()) as { path: string };
-  const { page } = await Player.join(browser, withVoice + path, "Ana"); // headless browsers refuse by themselves
+  const { page } = await Player.join(browser, withVoice + path, "Ana");
+  await page.evaluate(() => {
+    const refuse = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+    navigator.mediaDevices.getUserMedia = refuse;
+  });
   await page.getByRole("button", { name: "Talk" }).click();
   await expect(page.locator(".toasts")).toContainText("blocks the microphone");
   await expect(page.getByRole("button", { name: "Talk" })).toHaveText("Talk: off");

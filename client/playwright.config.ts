@@ -22,6 +22,7 @@ export default defineConfig({
         "--use-angle=swiftshader",
         "--enable-unsafe-swiftshader",
         "--use-fake-device-for-media-stream", // a microphone that beeps
+        "--use-fake-ui-for-media-stream", // and that needs no permission: headless Chromium cannot ask
       ],
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     },

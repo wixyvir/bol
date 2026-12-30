@@ -44,7 +44,7 @@ class Voice:
 class Synthesizer(Protocol):
     async def voices(self) -> list[Voice]: ...
 
-    def speak(self, text: str, voice: Voice, language: str) -> AsyncGenerator[bytes]:
+    def speak(self, text: str, voice: Voice) -> AsyncGenerator[bytes]:
         """Audio at ``SPEECH_HZ``, piece by piece. Raises :class:`VoiceError`."""
         ...
 
@@ -106,12 +106,12 @@ class MistralSynthesizer:
             raise VoiceError(f"voice list: unexpected answer ({type(e).__name__})") from e
         return found
 
-    async def speak(self, text: str, voice: Voice, language: str) -> AsyncGenerator[bytes]:
+    async def speak(self, text: str, voice: Voice) -> AsyncGenerator[bytes]:
+        # No "language": Mistral refuses it for languages it does speak, and finds out by itself.
         body = {
             "model": self._model,
             "input": text,
             "voice_id": voice.id,
-            "language": language,
             "response_format": "pcm",  # the fastest to start
             "stream": True,
         }

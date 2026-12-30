@@ -5,16 +5,22 @@ sentence in ``voice-check.wav``. Run it from ``server/``, where the ``.env`` fil
 
     uv run python ../tools/check_voice.py          # in English
     uv run python ../tools/check_voice.py fr
+
+It then tries the other voices with one word each. When speaking fails, it tries them in a few
+ways and prints which ones work.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import struct
 import sys
 import time
 import wave
 from collections.abc import AsyncGenerator
+
+import httpx2
 
 from bol.config import Settings
 from bol.voice.client import (
@@ -22,6 +28,7 @@ from bol.voice.client import (
     SPEECH_HZ,
     MistralSynthesizer,
     MistralTranscriber,
+    Voice,
     VoiceError,
 )
 
@@ -56,6 +63,42 @@ async def in_real_time(audio: bytes) -> AsyncGenerator[bytes]:
         await asyncio.sleep(CHUNK_S)
 
 
+async def probe(
+    settings: Settings, voices: list[Voice], language: str, thorough: bool = True
+) -> None:
+    """One word per request, so all of this together still costs well under a cent."""
+    print(f"\nWhat {settings.voice.tts_model} accepts:")
+    url = f"{settings.voice.base_url.rstrip('/')}/audio/speech"
+    ways: dict[str, dict[str, object]] = {
+        "as the game": {"response_format": "pcm", "stream": True},
+        "with language": {"response_format": "pcm", "stream": True, "language": language},
+        "plain mp3": {},
+    }
+    if not thorough:
+        ways = {"as the game": ways["as the game"]}
+    headers = {"Authorization": f"Bearer {settings.voice_key}"}
+    async with httpx2.AsyncClient(timeout=30, headers=headers) as http:
+        for voice in voices[:12]:
+            for way, options in ways.items():
+                body = {"model": settings.voice.tts_model, "input": "Bravo.", "voice_id": voice.id}
+                try:
+                    response = await http.post(url, json=body | options)
+                except httpx2.HTTPError as e:
+                    result = type(e).__name__
+                else:
+                    result = f"HTTP {response.status_code}"
+                    if response.status_code != 200:
+                        result += " " + _message(response)
+                print(f"  {voice.id} ({', '.join(sorted(voice.languages))}), {way}: {result}")
+
+
+def _message(response: httpx2.Response) -> str:
+    try:
+        return str(response.json().get("message"))[:150]
+    except (json.JSONDecodeError, AttributeError):
+        return response.text[:150]
+
+
 async def check(language: str) -> None:
     settings = Settings()
     if not settings.voice_key:
@@ -69,9 +112,13 @@ async def check(language: str) -> None:
         if not voices:
             raise SystemExit("no voices to speak with")
         started, first, speech = time.monotonic(), None, b""
-        async for chunk in synthesizer.speak(sentence, (native or voices)[0], language):
-            first = first or time.monotonic() - started
-            speech += chunk
+        try:
+            async for chunk in synthesizer.speak(sentence, (native or voices)[0]):
+                first = first or time.monotonic() - started
+                speech += chunk
+        except VoiceError:
+            await probe(settings, native or voices, language)
+            raise
     finally:
         await synthesizer.aclose()
     with wave.open("voice-check.wav", "wb") as out:
@@ -92,6 +139,8 @@ async def check(language: str) -> None:
     transcriber = MistralTranscriber(settings.voice, settings.voice_key)
     text = await transcriber.transcribe(audio(), language, [], lambda _: None)
     print(f"said:  {sentence}\nheard: {text}\nready {time.monotonic() - ended:.1f} s after the end")
+    foreign = [v for v in voices if v not in native]
+    await probe(settings, native[:9] + foreign[:3], language, thorough=False)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ CHLOE = Voice("chloe", frozenset({"fr"}), "female")
 
 class FakeSynthesizer:
     def __init__(self) -> None:
-        self.spoken: list[tuple[str, str, str]] = []
+        self.spoken: list[tuple[str, str]] = []
         self.known = [ANNA, BERT, CHLOE]
         self.error: VoiceError | None = None
         self.asked_voices = 0
@@ -55,8 +55,8 @@ class FakeSynthesizer:
             raise self.error
         return self.known
 
-    async def speak(self, text: str, voice: Voice, language: str) -> AsyncGenerator[bytes]:
-        self.spoken.append((text, voice.id, language))
+    async def speak(self, text: str, voice: Voice) -> AsyncGenerator[bytes]:
+        self.spoken.append((text, voice.id))
         yield b"\x01\x00"
         yield b"\x02\x00"
 
@@ -138,7 +138,7 @@ async def test_only_who_listens_gets_the_speech() -> None:
     assert msg.speech_id is not None
     assert [m.speech_id for m in ben_out.of_type(ChatMsg)] == [None, None]
     assert await read(s.speech.get(msg.speech_id)) == b"\x01\x00\x02\x00"
-    assert [(text, lang) for text, _, lang in s.synthesizer.spoken] == [("Good evening.", "en")]
+    assert [text for text, _ in s.synthesizer.spoken] == ["Good evening."]
 
 
 async def test_a_listener_out_of_earshot_costs_nothing() -> None:
@@ -227,7 +227,7 @@ async def test_bots_keep_a_voice_that_fits_and_differ_while_they_can(clock: Fake
         voices.say(bot, gender, bot)
         await settle()
     # b3 would rather have an accent than sound like b1
-    assert [v for _, v, _ in synthesizer.spoken] == ["anna", "bert", "chloe", "anna"]
+    assert [v for _, v in synthesizer.spoken] == ["anna", "bert", "chloe", "anna"]
 
 
 async def test_the_model_picks_a_kind_of_voice_but_a_bad_one_costs_nothing() -> None:
@@ -465,7 +465,7 @@ async def test_mistral_speaks() -> None:
         requests.append(request)
         return httpx2.Response(200, text=_delta(struct.pack("<2f", 0.0, 1.0)) + DONE)
 
-    audio = [c async for c in _mistral(handler).speak("Hello.", ANNA, "en")]
+    audio = [c async for c in _mistral(handler).speak("Hello.", ANNA)]
     assert b"".join(audio) == struct.pack("<2h", 0, 32767)
     assert str(requests[0].url) == "https://api.mistral.ai/v1/audio/speech"
     assert requests[0].headers["authorization"] == "Bearer key"
@@ -473,7 +473,6 @@ async def test_mistral_speaks() -> None:
         "model": "voxtral-mini-tts-3-0",
         "input": "Hello.",
         "voice_id": "anna",
-        "language": "en",
         "response_format": "pcm",
         "stream": True,
     }
@@ -486,7 +485,7 @@ async def test_mistral_speaks() -> None:
 async def test_mistral_speech_that_goes_wrong(status: int, text: str) -> None:
     synthesizer = _mistral(lambda _: httpx2.Response(status, text=text))
     with pytest.raises(VoiceError):
-        _ = [c async for c in synthesizer.speak("Hello.", ANNA, "en")]
+        _ = [c async for c in synthesizer.speak("Hello.", ANNA)]
 
 
 async def test_mistral_voices_come_in_pages_and_without_their_moods() -> None:
