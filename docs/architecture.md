@@ -163,7 +163,7 @@ out of the room's Context, or out of random words when there is none; the scene 
 and the moods its tone. Each character then gets a part in it and a tie to another one, and
 both are told their side of it. The server
 draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
-because a model left alone keeps writing the same few. A character that fails validation is
+because a model left alone keeps writing the same few. A character that fails validation or has a player's name is
 replaced by a hand-written one; if the whole call fails or takes over 120 s, waiting for a free slot included, the round starts with a
 hand-written cast. Bots with nothing to guard get an aim of their own, such as gossiping or bringing
 people together. Goals dealt during the wait, to someone who joins or whose target leaves, are not
