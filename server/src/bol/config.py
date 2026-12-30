@@ -19,9 +19,9 @@ class LLMSettings(BaseSettings):
     api_key: SecretStr = SecretStr("")
     """Without a key there are no bots. For a local server that needs none, set any value."""
     base_url: str = "https://api.mistral.ai/v1"
-    model: str = "mistral-large-4"
+    model: str = "mistral-5-flash"
     reasoning_effort: str = "low"
-    """Mistral Large 4 defaults to ``high``, far too slow for a conversation, and cannot turn
+    """Mistral 5 Flash defaults to ``high``, far too slow for a conversation, and cannot turn
     reasoning off. Set it empty for endpoints that do not know the parameter."""
     max_tokens: int = Field(default=2000, gt=0)
     """Per answer, reasoning included."""
@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     bot_count: int = Field(default=3, ge=0, le=MAX_BOTS)
     """Bots per round until the host chooses; 0 turns bots off for the whole server. They need a
     language model, see :class:`LLMSettings`."""
-    bot_casting_timeout_s: float = Field(default=60.0, gt=0)
+    bot_casting_timeout_s: float = Field(default=120.0, gt=0)
     """How long players wait for new characters before written ones step in."""
     bot_carry_limit_s: float = Field(default=45.0, gt=0)
     """How long a bot can hold an object before it has to put it down."""

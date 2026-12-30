@@ -49,6 +49,7 @@ async def invent(
     settings: GameSettings | None = None,
     theme: RoomTheme | None = None,
     avoid: tuple[str, ...] = (),
+    players: tuple[str, ...] = (),
 ) -> tuple[list[str], int, ScriptedLLM]:
     llm = ScriptedLLM()
     llm.cast = call
@@ -60,6 +61,7 @@ async def invent(
         "A test floor.",
         random.Random(1),
         avoid,
+        players=players,
     )
     return [p.name for p in cast.personalities], cast.invented, llm
 
@@ -175,6 +177,52 @@ async def test_a_useless_cast_is_logged_as_a_failure(tmp_path: Path) -> None:
         rows = db.execute("SELECT status, tool_calls FROM llm_calls ORDER BY id").fetchall()
     assert [status for status, _ in rows] == ["the cast has no characters", "ok"]
     assert "[]" in rows[0][1], "what it answered is there to look into"
+
+
+async def test_no_character_takes_the_name_of_a_player() -> None:
+    call = cast_call(character(1, "Al"), character(2, "ANA"), character(3, "Cy"))
+    names, invented, _ = await invent(call, players=("Ana",))
+    assert (names[0], names[2], invented) == ("Al", "Cy", 2)
+    assert names[1].casefold() != "ana"
+    written = [p.name for p in written_personalities()]
+    names, _, _ = await invent(None, players=tuple(written[:-3]))
+    assert set(names) == set(written[-3:])
+
+
+@pytest.mark.parametrize("count", [1, 3, 10])
+async def test_the_room_to_answer_grows_with_the_cast(count: int) -> None:
+    llm = ScriptedLLM()
+    secrets = [CounterGoal("gossip", f"b{n}", f"Secret number {n}.") for n in range(count)]
+    scheduler = LLMScheduler(llm, 1, 5)
+    await invent_cast(scheduler, secrets, GameSettings(), RoomTheme(), "", random.Random(1))
+    # Casts of 3 failed at 3150 tokens, all spent on reasoning.
+    assert llm.castings[0].max_tokens == 6000 + 900 * count
+
+
+@pytest.mark.parametrize("calls", [(), (ToolCall("cast", '{"characters": [{"num'),)])
+async def test_an_answer_that_ran_out_of_room_is_logged_as_such(
+    tmp_path: Path, calls: tuple[ToolCall, ...]
+) -> None:
+    class Rambling(ScriptedLLM):
+        async def complete(self, request: LLMRequest) -> LLMReply:
+            self.castings.append(request)
+            return LLMReply(reasoning="Let me think...", tool_calls=calls, cut_short=True)
+
+    llm = Rambling()
+    path = tmp_path / "calls.sqlite"
+    scheduler = LLMScheduler(llm, 1, 5, CallLog(path))
+    await invent_cast(scheduler, SECRETS, GameSettings(), RoomTheme(), "", random.Random(1))
+    await scheduler.aclose()
+    with sqlite3.connect(path) as db:
+        status = db.execute("SELECT status FROM llm_calls").fetchone()[0]
+    assert status == "the answer was cut short"
+
+
+async def test_the_model_is_not_sent_looking_for_a_setting_nobody_gave() -> None:
+    bare = (await invent(None))[2].castings[0].system
+    given = (await invent(None, theme=RoomTheme("en", "A port.")))[2].castings[0].system
+    assert "the place you invent" in bare and "the setting given above" not in bare
+    assert "the setting given above" in given
 
 
 async def test_without_a_context_random_words_start_the_story() -> None:
@@ -403,6 +451,14 @@ async def test_only_the_host_configures_and_only_they_see_the_ideas() -> None:
     assert out.of_type(SettingsMsg)[-1] == seen.model_copy(update={"characters": []})
     s.room.leave(s.ana.id)
     assert out.of_type(SettingsMsg)[-1].characters == ["a pirate"], "Ben is the host now"
+
+
+async def test_a_bot_is_never_a_namesake_of_someone_in_the_room() -> None:
+    s = Stage(bots=1)
+    s.llm.cast = cast_call(character(1, s.ana.name.lower()))
+    await s.start()
+    assert s.bot.name.casefold() != s.ana.name.casefold()
+    assert not s.bot.name.casefold().startswith(f"{s.ana.name.casefold()} "), "nor a second one"
 
 
 async def test_the_host_decides_how_many_bots_play() -> None:

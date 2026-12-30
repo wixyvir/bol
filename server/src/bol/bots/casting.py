@@ -32,8 +32,11 @@ log = logging.getLogger(__name__)
 TOOL_NAME = "cast"
 Honesty = Literal["honest", "evasive", "deceitful"]
 
-TOKENS_BASE = 1800
-TOKENS_PER_CHARACTER = 450
+TOKENS_BASE = 6000
+TOKENS_PER_CHARACTER = 900
+"""Far more than a cast takes: the model reasons first, at times drafting all of it, and with no
+room left for the answer the whole wait was for nothing. The timeout is what bounds the wait."""
+CUT_SHORT = "the answer was cut short"
 MAX_SETTING_CHARS = 300
 MAX_STORY_CHARS = 1000
 MAX_TIES_TOLD = 2
@@ -146,10 +149,12 @@ async def invent_cast(
     rng: random.Random,
     avoid: Collection[str] = (),
     earlier_stories: Collection[str] = (),
-    timeout_s: float = 60.0,
+    timeout_s: float = 120.0,
     tags: Mapping[str, str] | None = None,
+    players: Collection[str] = (),
 ) -> Cast:
-    """A character for each secret. ``avoid`` lists earlier characters, as "name, role"."""
+    """A character for each secret. ``avoid`` lists earlier characters, as "name, role", and
+    ``players`` the names of the humans, which no character may take."""
     request = LLMRequest(
         system=casting_prompt(
             scene, theme, settings.tones, rng.sample(sparks(), INSPIRATIONS), avoid, earlier_stories
@@ -166,7 +171,7 @@ async def invent_cast(
 
     def read(reply: LLMReply) -> None:
         nonlocal story, found, other_sides
-        story, found, other_sides = _read(reply, len(secrets))
+        story, found, other_sides = _read(reply, len(secrets), players)
 
     try:
         await scheduler.complete(request, PRIORITY, read)
@@ -178,6 +183,7 @@ async def invent_cast(
     if missing:
         log.warning("%d of %d characters are written ones", len(missing), len(secrets))
         names = [p.name for p in found.values()] + [a.split(",")[0] for a in avoid]
+        names += players
         spare = pick_personalities(len(missing), rng, names)
         found |= {n: spare.pop() for n in missing}
     everyone = [found[n] for n in range(len(secrets))]
@@ -225,16 +231,18 @@ def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Ran
     return "\n".join(lines)
 
 
-def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality], dict[int, str]]:
+def _read(
+    reply: LLMReply, count: int, players: Collection[str]
+) -> tuple[str, dict[int, Personality], dict[int, str]]:
     """The story, characters by slot, and the other side of their ties. Unusable ones are
     left out, not the whole cast."""
     call = next((c for c in reply.tool_calls if c.name == TOOL_NAME), None)
     if call is None:
-        raise LLMError("the answer contains no cast")
+        raise LLMError(CUT_SHORT if reply.cut_short else "the answer contains no cast")
     try:
         arguments: Any = json.loads(call.arguments)
     except ValueError as e:
-        raise LLMError("the cast is not valid JSON") from e
+        raise LLMError(CUT_SHORT if reply.cut_short else "the cast is not valid JSON") from e
     entries: object = None
     setting: object = None
     story: object = None
@@ -245,7 +253,7 @@ def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality], dic
         raise LLMError("the cast has no characters")
     found: dict[int, Personality] = {}
     other_sides: dict[int, str] = {}
-    names: set[str] = set()
+    names = {name.casefold() for name in players}
     for entry in cast(list[Any], entries):
         try:
             character = _Character.model_validate(entry)
