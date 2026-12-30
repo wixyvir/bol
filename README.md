@@ -79,7 +79,7 @@ played without bots. Put the key in `server/.env` (never commit it):
 LLM_API_KEY=your-mistral-key
 ```
 
-The default is Mistral Large 4 with low reasoning effort. For another provider or a local model,
+The default is Mistral 5 Flash with low reasoning effort. For another provider or a local model,
 also set `LLM_BASE_URL` and `LLM_MODEL`, and `LLM_REASONING_EFFORT=` (empty) if it does not know
 that parameter. Expect 10 to 25 calls a minute, with 3 bots or 10: `tools/simulate_round.py`
 measures it on a simulated round with the stand-in below. `BOL_BOT_COUNT` is what the host starts

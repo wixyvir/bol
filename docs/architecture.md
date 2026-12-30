@@ -46,7 +46,7 @@ One Python process (FastAPI, asyncio) runs rooms, game logic and bots in memory;
 | Tooling | uv, ruff, pyright, pytest + pytest-asyncio | Fast installs, lint, type checks, async tests with a mocked LLM |
 | Deployment | One Docker container behind Caddy (TLS) | One process holds all state, so no scaling layer is needed for 5 humans + 10 bots |
 
-LLM settings live in environment variables (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), never in code. Mistral supports function calling, which the bots use to choose actions ([Mistral docs](https://docs.mistral.ai/capabilities/function_calling)). Mistral Large 4 always reasons and defaults to high effort, so calls ask for low effort ([release note](https://docs.mistral.ai/resources/release-notes/2026-10-29-mistral-large-4-reasoning-effort-update)).
+LLM settings live in environment variables (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), never in code. Mistral supports function calling, which the bots use to choose actions ([Mistral docs](https://docs.mistral.ai/capabilities/function_calling)). The default model is Mistral 5 Flash, in public preview ([model page](https://docs.mistral.ai/models/mistral-5-flash)). It always reasons and defaults to high effort, so calls ask for low effort; it also takes `high` and `max`, but not `medium` ([model card](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview)).
 
 ## Game server
 

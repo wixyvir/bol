@@ -6,7 +6,7 @@ Dec 13, 2026 · @Cyprien
 
 BOL is a browser-based multiplayer 3D exploration game where up to 5 humans and 10 AI bots share one scene, and every round plays differently because bot personalities and goals are regenerated each game.
 
-**Vision.** Humans chase personal goals (find a player, an object or a place) while AI bots with their own personalities and counter-goals help, hide, mislead or lie. Bots run on an OpenAI-compatible API (Mistral Large 4 for the prototype).
+**Vision.** Humans chase personal goals (find a player, an object or a place) while AI bots with their own personalities and counter-goals help, hide, mislead or lie. Bots run on an OpenAI-compatible API (Mistral 5 Flash for the prototype).
 
 **Prototype goals**
 
@@ -105,7 +105,7 @@ Each bot gets a fresh personality and a counter-goal every game, acts on its own
 - When interrupted by a human, a bot pauses its current action and answers in character.
 - Each game starts clean: no memory carries over between games.
 
-**LLM provider:** Mistral Large 4 through its OpenAI-compatible endpoint. No cost cap for the prototype; response latency is the main constraint with up to 10 bots.
+**LLM provider:** Mistral 5 Flash through its OpenAI-compatible endpoint. No cost cap for the prototype; response latency is the main constraint with up to 10 bots.
 
 ## Room settings
 

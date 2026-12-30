@@ -21,9 +21,9 @@ class LLMSettings(BaseSettings):
     api_key: SecretStr = SecretStr("")
     """Without a key there are no bots. For a local server that needs none, set any value."""
     base_url: str = MISTRAL_URL
-    model: str = "mistral-large-4"
+    model: str = "mistral-5-flash"
     reasoning_effort: str = "low"
-    """Mistral Large 4 defaults to ``high``, far too slow for a conversation, and cannot turn
+    """Mistral 5 Flash defaults to ``high``, far too slow for a conversation, and cannot turn
     reasoning off. Set it empty for endpoints that do not know the parameter."""
     max_tokens: int = Field(default=2000, gt=0)
     """Per answer, reasoning included."""
