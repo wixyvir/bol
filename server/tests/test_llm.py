@@ -244,6 +244,10 @@ async def test_an_answer_that_ran_out_of_room_says_so() -> None:
     for reason in ("length", "tool_calls"):
         body = completion({"role": "assistant", "content": "Well"})
         body["choices"][0]["finish_reason"] = reason
-        llm = openai_llm(lambda _, body=body: httpx2.Response(200, json=body))
+
+        def handler(_: httpx2.Request, body: dict[str, Any] = body) -> httpx2.Response:
+            return httpx2.Response(200, json=body)
+
+        llm = openai_llm(handler)
         reply = await llm.complete(LLMRequest("s", "u"))
         assert reply.cut_short is (reason == "length")
