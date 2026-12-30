@@ -244,6 +244,8 @@ talking on separately, and both start off. Other differences from the plan above
   languages have only one or two native voices, so other bots speak with an accent.
 - Speech requests leave out the language, which Mistral then takes from the text: the API refused
   French when it was named, although the docs list it.
+- Mistral lists voices that its model refuses (2 of 7 French ones on 2026-12-30). A bot that gets one
+  is given another, and the server does not try the refused one again until it restarts.
 - Names of players and bots are given to the transcriber, because saying a name is how to call a bot.
 - Limits: 20 s per talk, audio no faster than real time, 400 characters.
 

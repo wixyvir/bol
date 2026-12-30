@@ -30,6 +30,7 @@ from bol.voice.client import (
     MistralTranscriber,
     Voice,
     VoiceError,
+    VoiceRefusedError,
 )
 
 SENTENCES = {
@@ -111,14 +112,21 @@ async def check(language: str) -> None:
         print(f"{len(voices)} voices, {len(native)} of them native in {language!r}")
         if not voices:
             raise SystemExit("no voices to speak with")
-        started, first, speech = time.monotonic(), None, b""
-        try:
-            async for chunk in synthesizer.speak(sentence, (native or voices)[0]):
-                first = first or time.monotonic() - started
-                speech += chunk
-        except VoiceError:
-            await probe(settings, native or voices, language)
-            raise
+        started, first, speech = 0.0, None, b""
+        for voice in native + [v for v in voices if v not in native]:
+            started = time.monotonic()
+            try:
+                async for chunk in synthesizer.speak(sentence, voice):
+                    first = first or time.monotonic() - started
+                    speech += chunk
+                break
+            except VoiceRefusedError:
+                print(f"voice {voice.id} is refused; the game takes another one too")
+            except VoiceError:
+                await probe(settings, native or voices, language)
+                raise
+        if not speech:
+            raise SystemExit("no voice works")
     finally:
         await synthesizer.aclose()
     with wave.open("voice-check.wav", "wb") as out:

@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 
-from bol.voice.client import Synthesizer, Voice, VoiceError
+from bol.voice.client import Synthesizer, Voice, VoiceError, VoiceRefusedError
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ class SpeechService:
         self._tasks: set[asyncio.Task[None]] = set()
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._voices: list[Voice] = []
+        self._refused: set[str] = set()
         self._loading = asyncio.Lock()
         self._retry_at = 0.0
 
@@ -96,16 +97,19 @@ class SpeechService:
     ) -> None:
         try:
             async with asyncio.timeout(FIRST_AUDIO_S) as limit, self._slots:
-                voice = await find_voice()
-                if voice is None:
-                    return
-                async with aclosing(self._synthesizer.speak(text, voice)) as audio:
-                    async for chunk in audio:
-                        if limit.when() is not None:
-                            limit.reschedule(None)
-                        speech.add(chunk)
-                        if self._clock() - speech.at > SPEAK_S:
-                            raise VoiceError("this takes far too long")
+                while (voice := await find_voice()) is not None:
+                    try:
+                        async with aclosing(self._synthesizer.speak(text, voice)) as audio:
+                            async for chunk in audio:
+                                if limit.when() is not None:
+                                    limit.reschedule(None)
+                                speech.add(chunk)
+                                if self._clock() - speech.at > SPEAK_S:
+                                    raise VoiceError("this takes far too long")
+                        return
+                    except VoiceRefusedError as e:
+                        log.info("voice %s is of no use: %s", voice.id, e)
+                        self._refused.add(voice.id)  # the bot gets another one, for good
         except TimeoutError:
             log.warning("a line stays silent: no audio within %.0f s", FIRST_AUDIO_S)
         except VoiceError as e:
@@ -116,7 +120,8 @@ class SpeechService:
             speech.finish()
 
     async def voices(self) -> list[Voice]:
-        """The provider's voices, asked for once. Empty while it does not answer."""
+        """The provider's voices, asked for once, but for those it refused to use. Empty while it
+        does not answer."""
         async with self._loading:
             if not self._voices and self._clock() >= self._retry_at:
                 self._retry_at = self._clock() + RETRY_VOICES_S
@@ -126,7 +131,7 @@ class SpeechService:
                     log.warning("bots have no voices: %s", e)
                 else:
                     log.info("%d voices for bots", len(self._voices))
-            return self._voices
+            return [v for v in self._voices if v.id not in self._refused]
 
     async def aclose(self) -> None:
         for task in self._tasks:
@@ -152,8 +157,10 @@ class CastVoices:
         return self._service.say(text, voice)
 
     def _cast(self, bot_id: str, gender: str, voices: list[Voice]) -> Voice | None:
-        if bot_id not in self._taken and voices:
-            self._taken[bot_id] = self._pick(gender, voices)
+        if self._taken.get(bot_id) not in voices:  # none yet, or one that turned out useless
+            self._taken.pop(bot_id, None)
+            if voices:
+                self._taken[bot_id] = self._pick(gender, voices)
         return self._taken.get(bot_id)
 
     def _pick(self, gender: str, voices: list[Voice]) -> Voice:

@@ -29,6 +29,7 @@ from bol.voice.client import (
     MistralTranscriber,
     Voice,
     VoiceError,
+    VoiceRefusedError,
 )
 from bol.voice.speech import KEEP_S, CastVoices, Speech, SpeechService
 from bol.voice.talk import BYTES_PER_S, MAX_TALK_S, Talk
@@ -48,6 +49,7 @@ class FakeSynthesizer:
         self.known = [ANNA, BERT, CHLOE]
         self.error: VoiceError | None = None
         self.asked_voices = 0
+        self.refused: set[str] = set()
 
     async def voices(self) -> list[Voice]:
         self.asked_voices += 1
@@ -57,6 +59,8 @@ class FakeSynthesizer:
 
     async def speak(self, text: str, voice: Voice) -> AsyncGenerator[bytes]:
         self.spoken.append((text, voice.id))
+        if voice.id in self.refused:
+            raise VoiceRefusedError("not available for this model")
         yield b"\x01\x00"
         yield b"\x02\x00"
 
@@ -228,6 +232,32 @@ async def test_bots_keep_a_voice_that_fits_and_differ_while_they_can(clock: Fake
         await settle()
     # b3 would rather have an accent than sound like b1
     assert [v for _, v in synthesizer.spoken] == ["anna", "bert", "chloe", "anna"]
+
+
+async def test_a_voice_that_is_refused_is_replaced_and_never_tried_again(
+    clock: FakeClock,
+) -> None:
+    synthesizer = FakeSynthesizer()
+    synthesizer.refused = {"anna"}
+    service = SpeechService(synthesizer, clock)
+    voices = CastVoices(service, "en", random.Random(1))
+    first = voices.say("b1", "female", "One.")
+    await settle()
+    assert await read(service.get(first)) != b""
+    voices.say("b1", "female", "Two.")
+    await settle()
+    CastVoices(service, "en", random.Random(1)).say("b9", "female", "Three.")  # next round
+    await settle()
+    assert synthesizer.spoken == [
+        ("One.", "anna"),
+        ("One.", "chloe"),
+        ("Two.", "chloe"),
+        ("Three.", "chloe"),
+    ]
+    synthesizer.refused = {"anna", "bert", "chloe"}
+    silent = voices.say("b1", "female", "Four.")
+    await settle()
+    assert await read(service.get(silent)) == b""
 
 
 async def test_the_model_picks_a_kind_of_voice_but_a_bad_one_costs_nothing() -> None:
@@ -486,6 +516,22 @@ async def test_mistral_speech_that_goes_wrong(status: int, text: str) -> None:
     synthesizer = _mistral(lambda _: httpx2.Response(status, text=text))
     with pytest.raises(VoiceError):
         _ = [c async for c in synthesizer.speak("Hello.", ANNA)]
+
+
+@pytest.mark.parametrize(
+    "status, message, refused",
+    [
+        (400, "The requested voice is not available for this model.", True),
+        (404, "Voice not found", True),
+        (400, "Input is too long", False),
+        (429, "slow down", False),
+    ],
+)
+async def test_mistral_refuses_a_voice(status: int, message: str, refused: bool) -> None:
+    answer = httpx2.Response(status, json={"object": "error", "message": message, "code": "3051"})
+    with pytest.raises(VoiceError) as e:
+        _ = [c async for c in _mistral(lambda _: answer).speak("Hello.", ANNA)]
+    assert isinstance(e.value, VoiceRefusedError) is refused
 
 
 async def test_mistral_voices_come_in_pages_and_without_their_moods() -> None:

@@ -33,6 +33,10 @@ class VoiceError(Exception):
     """The provider could not speak or listen: network, quota, bad response."""
 
 
+class VoiceRefusedError(VoiceError):
+    """This voice does not work, but others may: Mistral lists some that its model cannot use."""
+
+
 @dataclass(frozen=True)
 class Voice:
     id: str
@@ -45,7 +49,8 @@ class Synthesizer(Protocol):
     async def voices(self) -> list[Voice]: ...
 
     def speak(self, text: str, voice: Voice) -> AsyncGenerator[bytes]:
-        """Audio at ``SPEECH_HZ``, piece by piece. Raises :class:`VoiceError`."""
+        """Audio at ``SPEECH_HZ``, piece by piece. Raises :class:`VoiceError`, or before any audio
+        :class:`VoiceRefusedError`."""
         ...
 
     async def aclose(self) -> None: ...
@@ -123,7 +128,11 @@ class MistralSynthesizer:
             ) as response:
                 if response.status_code != 200:
                     detail = (await response.aread())[:200].decode(errors="replace")
-                    raise VoiceError(f"HTTP {response.status_code}: {detail}")
+                    # 400 for a voice of another model, 404 for one that is gone
+                    unusable = response.status_code == 400 and "requested voice" in detail
+                    refused = unusable or response.status_code == 404
+                    error = VoiceRefusedError if refused else VoiceError
+                    raise error(f"HTTP {response.status_code}: {detail}")
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
