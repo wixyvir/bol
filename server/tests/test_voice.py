@@ -23,6 +23,7 @@ from bol.game.settings import GameSettings, RoomTheme
 from bol.llm.scheduler import LLMScheduler
 from bol.main import create_app
 from bol.net.protocol import CaptionMsg, ChatMsg, WelcomeMsg
+from bol.voice.budget import MAX_PARALLEL, TalkBudget
 from bol.voice.client import (
     FloatSamples,
     MistralSynthesizer,
@@ -50,6 +51,7 @@ class FakeSynthesizer:
         self.error: VoiceError | None = None
         self.asked_voices = 0
         self.refused: set[str] = set()
+        self.hold: asyncio.Event | None = None
 
     async def voices(self) -> list[Voice]:
         self.asked_voices += 1
@@ -62,6 +64,8 @@ class FakeSynthesizer:
         if voice.id in self.refused:
             raise VoiceRefusedError("not available for this model")
         yield b"\x01\x00"
+        if self.hold is not None:
+            await self.hold.wait()
         yield b"\x02\x00"
 
     async def aclose(self) -> None: ...
@@ -74,6 +78,8 @@ class FakeTranscriber:
         self.heard = b""
         self.words: Sequence[str] = ()
         self.hold: asyncio.Event | None = None
+        self.answers: list[asyncio.Future[str]] = []
+        """When set, each call takes the next one as its answer."""
 
     async def transcribe(
         self,
@@ -83,11 +89,14 @@ class FakeTranscriber:
         on_text: Callable[[str], None],
     ) -> str:
         self.words = words
+        answer = self.answers.pop(0) if self.answers else None
         async for chunk in audio:
             self.heard += chunk
             on_text("Where")
         if self.hold is not None:
             await self.hold.wait()
+        if answer is not None:
+            return await answer
         if self.error is not None:
             raise self.error
         return self.text
@@ -207,7 +216,6 @@ async def test_a_late_listener_gets_the_whole_line_and_old_lines_go_away(
     await settle()
     assert await read(service.get(first)) == await read(service.get(first)) != b""
     clock.advance(KEEP_S + 1)
-    voices.say("b1", "", "Two.")
     assert service.get(first) is None
     await service.aclose()
 
@@ -276,10 +284,12 @@ async def test_the_model_picks_a_kind_of_voice_but_a_bad_one_costs_nothing() -> 
 
 
 class Mic:
-    def __init__(self, room: Room, transcriber: FakeTranscriber) -> None:
+    def __init__(
+        self, room: Room, transcriber: FakeTranscriber, budget: TalkBudget | None = None
+    ) -> None:
         self.room, self.out = room, FakeOutbox()
         self.player = room.join("Ana", self.out)
-        self.talk = Talk(room, self.player, transcriber)
+        self.talk = Talk(room, self.player, transcriber, budget or TalkBudget(600, room.clock))
 
     def speak(self, seconds: float) -> None:
         for _ in range(round(seconds * 10)):
@@ -380,6 +390,143 @@ async def test_talking_again_before_the_last_words_are_ready_keeps_both(room: Ro
     assert len(mic.said) == 2
 
 
+def _answers(transcriber: FakeTranscriber, count: int) -> list[asyncio.Future[str]]:
+    futures = [asyncio.get_running_loop().create_future() for _ in range(count)]
+    transcriber.answers = list(futures)
+    return futures
+
+
+async def test_sentences_are_sent_in_the_order_they_were_said(room: Room) -> None:
+    transcriber = FakeTranscriber()
+    first, second = _answers(transcriber, 2)
+    mic = Mic(room, transcriber)
+    for talk_id in (1, 2):
+        mic.talk.start(talk_id)
+        mic.speak(1)
+        mic.talk.stop()
+        await settle()
+    second.set_result("Second.")
+    await settle()
+    assert mic.said == []
+    first.set_result("First.")
+    await settle()
+    assert mic.said == ["First.", "Second."]
+
+
+@pytest.mark.parametrize("result", ["First.", "", None])
+async def test_bots_wait_for_what_is_said_now_when_the_last_sentence_ends(
+    room: Room, clock: FakeClock, result: str | None
+) -> None:
+    transcriber = FakeTranscriber()
+    first, second = _answers(transcriber, 2)
+    mic = Mic(room, transcriber)
+    mic.talk.start(1)
+    mic.speak(1)
+    mic.talk.start(2)
+    mic.speak(1)
+    await settle()
+    if result is None:
+        first.set_exception(VoiceError("down"))
+    else:
+        first.set_result(result)
+    await settle()
+    assert mic.player.typing_until > clock()
+    mic.talk.stop()
+    second.set_result("Second.")
+    await settle()
+    assert mic.said[-1] == "Second."
+    assert mic.player.typing_until <= clock()
+
+
+async def test_keys_pressed_by_mistake_do_not_use_up_the_microphone(room: Room) -> None:
+    mic = Mic(room, FakeTranscriber())
+    for talk_id in range(MAX_PARALLEL + 1):  # at once: their tasks never get to run
+        mic.talk.start(talk_id)
+        mic.talk.stop()
+    mic.talk.start(99)
+    mic.speak(1)
+    mic.talk.stop()
+    await settle()
+    assert mic.said == ["Where is the lamp?"]
+
+
+async def test_tiny_frames_do_not_pile_up(room: Room) -> None:
+    pieces: list[int] = []
+
+    class Counting(FakeTranscriber):
+        async def transcribe(
+            self,
+            audio: AsyncIterator[bytes],
+            language: str,
+            words: Sequence[str],
+            on_text: Callable[[str], None],
+        ) -> str:
+            pieces.extend([len(chunk) async for chunk in audio])
+            return "Hello."
+
+    mic = Mic(room, Counting())
+    mic.talk.start(1)
+    for _ in range(1000):
+        mic.talk.feed(b"")
+        mic.talk.feed(b"\x01")
+    await settle()
+    assert pieces == []
+    for n in range(BYTES_PER_S // 2):
+        mic.talk.feed(b"\x01\x00")
+        if n % 50 == 0:
+            await asyncio.sleep(0)
+    mic.talk.stop()
+    await settle()
+    assert sum(pieces) == BYTES_PER_S
+    assert len(pieces) <= 21
+
+
+async def test_talking_is_limited_for_a_room_and_for_all_together(clock: FakeClock) -> None:
+    def new_room(name: str) -> Room:
+        room = Stage().room
+        room.id, room.clock = name, clock
+        return room
+
+    budget = TalkBudget(minutes_per_hour=4, clock=clock)  # a minute at once, half for one room
+    transcriber = FakeTranscriber()
+
+    async def sentences(room: Room) -> int:
+        mic = Mic(room, transcriber, budget)
+        for talk_id in range(20):
+            mic.talk.start(talk_id)
+            mic.speak(4)
+            mic.talk.stop()
+            await settle()
+            if mic.captions[-1] == (talk_id, "failed"):
+                return talk_id
+        raise AssertionError("no limit")
+
+    rooms = [new_room(name) for name in "abc"]
+    said = [await sentences(room) for room in rooms]
+    assert said[0] in (6, 7, 8)
+    assert said[1] in (6, 7, 8), "one room does not use up what others need"
+    assert said[2] <= 3, "but opening rooms does not add to the whole"
+    clock.advance(1800)
+    assert await sentences(new_room("a")) >= 6
+
+
+async def test_only_so_many_can_be_written_down_at_once(room: Room) -> None:
+    budget = TalkBudget(600, room.clock)
+    assert all(budget.open(room.id) for _ in range(MAX_PARALLEL))
+    assert not budget.open(room.id)
+    budget.close()
+    assert budget.open(room.id)
+
+
+async def test_leaving_in_the_middle_gives_the_slot_back(room: Room) -> None:
+    budget = TalkBudget(600, room.clock)
+    mic = Mic(room, FakeTranscriber(), budget)
+    mic.talk.start(1)
+    mic.talk.close()  # before its task has run at all
+    await settle()
+    assert all(budget.open(room.id) for _ in range(MAX_PARALLEL))
+
+
 async def test_who_left_says_nothing(room: Room) -> None:
     transcriber = FakeTranscriber()
     transcriber.hold = asyncio.Event()
@@ -437,15 +584,41 @@ def test_without_a_key_everything_works_in_text(client: TestClient) -> None:
 
 
 async def test_speech_is_served_while_it_is_spoken(settings: Settings, tmp_path: Path) -> None:
-    app = create_app(settings, ScriptedLLM(), FakeSynthesizer())
+    synthesizer = FakeSynthesizer()
+    synthesizer.hold = asyncio.Event()
+    app = create_app(settings, ScriptedLLM(), synthesizer)
     async with app.router.lifespan_context(app):
         service: SpeechService = app.state.speech
         speech_id = CastVoices(service, "en", random.Random(1)).say("b1", "", "Hi.")
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
-            response = await http.get(f"/api/speech/{speech_id}")
-        assert response.content == b"\x01\x00\x02\x00"
-        assert response.headers["cache-control"] == "no-store"
+        sent: list[Any] = []
+
+        async def receive() -> dict[str, Any]:
+            await asyncio.Event().wait()  # the listener stays
+            raise AssertionError
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        path = f"/api/speech/{speech_id}"
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": [],
+        }
+        # The test client would only hand over the complete answer.
+        request = asyncio.create_task(app(scope, receive, send))
+        await settle()
+        assert (b"cache-control", b"no-store") in sent[0]["headers"]
+        assert [m["body"] for m in sent[1:]] == [b"\x01\x00"], "the first piece does not wait"
+        synthesizer.hold.set()
+        await request
+        assert b"".join(m["body"] for m in sent[1:]) == b"\x01\x00\x02\x00"
 
 
 @pytest.mark.parametrize(
@@ -615,3 +788,27 @@ async def test_mistral_listening_that_goes_wrong(answer: str | None) -> None:
             await transcriber.transcribe(_chunks(), "en", [], lambda _: None)
     with pytest.raises(VoiceError):  # nobody there any more
         await transcriber.transcribe(_chunks(), "en", [], lambda _: None)
+
+
+async def test_mistral_may_be_silent_while_somebody_pauses_but_not_for_ever() -> None:
+    async def server(ws: ServerConnection) -> None:
+        async for _ in ws:
+            pass  # and never an answer
+
+    paused = asyncio.Event()
+
+    async def audio() -> AsyncGenerator[bytes]:
+        yield b"\x01\x00"
+        await asyncio.sleep(0.4)  # longer than the timeout
+        paused.set()
+        yield b"\x01\x00"
+
+    async with serve(server, "127.0.0.1", 0) as s:
+        port = s.sockets[0].getsockname()[1]
+        transcriber = MistralTranscriber(
+            VoiceSettings(base_url=f"http://127.0.0.1:{port}/v1", timeout_s=0.2), "key"
+        )
+        async with asyncio.timeout(5):
+            with pytest.raises(VoiceError, match="TimeoutError"):
+                await transcriber.transcribe(audio(), "en", [], lambda _: None)
+    assert paused.is_set()

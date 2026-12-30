@@ -217,12 +217,30 @@ class MistralTranscriber:
                 await ws.send(json.dumps({"type": "session.update", "session": session}))
                 sender = asyncio.create_task(_send_audio(ws, audio))
                 try:
-                    return await _read_text(ws, on_text)
+                    return await self._read_text(ws, sender, on_text)
                 finally:
                     sender.cancel()
                     await asyncio.gather(sender, return_exceptions=True)
         except (OSError, WebSocketException) as e:  # OSError includes timeouts
             raise VoiceError(f"{type(e).__name__}: {e}") from e
+
+    async def _read_text(
+        self, ws: ClientConnection, sender: asyncio.Task[None], on_text: Callable[[str], None]
+    ) -> str:
+        """Nothing to write down while somebody pauses is fine; once all audio is sent, an answer
+        has to come."""
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(None) as limit:
+
+            def wait_for_more(_: object = None) -> None:
+                if sender.done() and not limit.expired():
+                    limit.reschedule(loop.time() + self._timeout_s)
+
+            sender.add_done_callback(wait_for_more)
+            try:
+                return await _read_text(ws, on_text, wait_for_more)
+            finally:
+                sender.remove_done_callback(wait_for_more)
 
 
 async def _send_audio(ws: ClientConnection, audio: AsyncIterator[bytes]) -> None:
@@ -233,9 +251,12 @@ async def _send_audio(ws: ClientConnection, audio: AsyncIterator[bytes]) -> None
     await ws.send(json.dumps({"type": "input_audio.end"}))
 
 
-async def _read_text(ws: ClientConnection, on_text: Callable[[str], None]) -> str:
+async def _read_text(
+    ws: ClientConnection, on_text: Callable[[str], None], on_event: Callable[[], None]
+) -> str:
     text = ""
     async for raw in ws:
+        on_event()
         try:
             event = json.loads(raw)
             match event["type"]:

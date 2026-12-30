@@ -94,7 +94,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             player = room.join(first.name, outbox, first.resume_token)
         except RoomFullError as e:
             raise _Reject("room_full", "this room is full", CLOSE_ROOM_FULL) from e
-        talk = Talk(room, player, ws.app.state.transcriber)
+        talk = Talk(room, player, ws.app.state.transcriber, ws.app.state.talk_budget)
 
         while True:
             try:

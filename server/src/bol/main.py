@@ -1,6 +1,7 @@
 """FastAPI application factory and entry point."""
 
 import logging
+import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +20,7 @@ from bol.llm.client import LLM, OpenAILLM
 from bol.llm.log import CallLog
 from bol.llm.scheduler import LLMScheduler
 from bol.net import http, ws
+from bol.voice.budget import TalkBudget
 from bol.voice.client import MistralSynthesizer, MistralTranscriber, Synthesizer, Transcriber
 from bol.voice.speech import SpeechService
 from bol.world.scene import SceneManifest, load_manifest, load_names
@@ -58,6 +60,7 @@ def create_app(
         rooms = RoomManager(settings, scene, bots=bots, names=names, can_talk=listens is not None)
         app.state.speech = bots.speech if bots is not None else None
         app.state.transcriber = listens
+        app.state.talk_budget = TalkBudget(settings.voice.talk_minutes_per_hour, time.monotonic)
         app.state.rooms = rooms
         app.state.settings = settings
         rooms.start()

@@ -38,6 +38,8 @@ export class Speaker {
   say(speakerId: string, url: string, at: THREE.Object3D): void {
     this.hush(speakerId);
     const { context } = this;
+    // Time stands still until the browser allows sound: these lines would all play at once then.
+    if (context.state !== "running") return;
     const gain = context.createGain();
     const panner = new PannerNode(context, { panningModel: "HRTF", refDistance: NEAR_M, rolloffFactor: 0.8 });
     gain.connect(panner).connect(this.output);

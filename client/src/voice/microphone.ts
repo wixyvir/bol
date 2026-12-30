@@ -25,6 +25,8 @@ export interface MicHandlers {
  * nothing leaves the page unless the player is talking.
  */
 export class Microphone {
+  /** Shared by all microphones of the page: the last one's words may still be on their way. */
+  private static talks = 0;
   private encoder: MicEncoder | undefined;
   private talkId = 0;
   private tail: ReturnType<typeof setTimeout> | undefined;
@@ -48,7 +50,13 @@ export class Microphone {
     } catch (e) {
       throw new MicError(e instanceof DOMException && e.name === "NotAllowedError" ? "denied" : "missing");
     }
-    const context = new AudioContext();
+    let context: AudioContext;
+    try {
+      context = new AudioContext();
+    } catch (e) {
+      for (const track of stream.getTracks()) track.stop(); // or it goes on recording
+      throw e;
+    }
     const mic = new Microphone(stream, context, handlers);
     try {
       await context.audioWorklet.addModule(workletUrl);
@@ -72,7 +80,8 @@ export class Microphone {
     if (this.encoder) this.finish(); // still in the tail of the last one
     void this.context.resume();
     this.encoder = new MicEncoder(this.context.sampleRate);
-    this.handlers.onStart(++this.talkId);
+    this.talkId = ++Microphone.talks;
+    this.handlers.onStart(this.talkId);
     this.limit = setTimeout(() => this.finish(), MAX_TALK_MS);
     return this.talkId;
   }

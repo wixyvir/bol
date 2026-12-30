@@ -76,14 +76,15 @@ class SpeechService:
         self._retry_at = 0.0
 
     def get(self, speech_id: str) -> Speech | None:
-        return self._speeches.get(speech_id)
+        speech = self._speeches.get(speech_id)
+        return speech if speech and self._clock() - speech.at < KEEP_S else None
 
     def say(self, text: str, voice: Callable[[], Awaitable[Voice | None]]) -> str:
         """Start speaking, and return the id of the speech at once."""
         now = self._clock()
-        self._speeches = {i: s for i, s in self._speeches.items() if now - s.at < KEEP_S}
         speech_id, speech = secrets.token_urlsafe(16), Speech(now)
         self._speeches[speech_id] = speech
+        asyncio.get_running_loop().call_later(KEEP_S, self._speeches.pop, speech_id, None)
         task = asyncio.create_task(self._speak(speech, text, voice), name="speech")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

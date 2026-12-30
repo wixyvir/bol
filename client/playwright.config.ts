@@ -21,6 +21,7 @@ export default defineConfig({
         "--use-gl=angle",
         "--use-angle=swiftshader",
         "--enable-unsafe-swiftshader",
+        "--host-resolver-rules=MAP bol.test 127.0.0.1", // plain HTTP that is not localhost
         "--use-fake-device-for-media-stream", // a microphone that beeps
         "--use-fake-ui-for-media-stream", // and that needs no permission: headless Chromium cannot ask
       ],

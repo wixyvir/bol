@@ -57,6 +57,8 @@ class VoiceSettings(BaseSettings):
     """Speech-to-text, for players. Empty: everybody types."""
     timeout_s: float = Field(default=10.0, gt=0)
     """To connect, and between two pieces of an answer."""
+    talk_minutes_per_hour: float = Field(default=120.0, gt=0)
+    """How much players may talk, for all rooms together: transcription is paid by the minute."""
 
 
 class Settings(BaseSettings):
