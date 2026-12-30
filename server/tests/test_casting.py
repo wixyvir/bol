@@ -189,22 +189,33 @@ async def test_no_character_takes_the_name_of_a_player() -> None:
     assert set(names) == set(written[-3:])
 
 
-async def test_a_model_that_reasons_at_length_has_room_left_to_answer(tmp_path: Path) -> None:
+@pytest.mark.parametrize("count", [1, 3, 10])
+async def test_the_room_to_answer_grows_with_the_cast(count: int) -> None:
+    llm = ScriptedLLM()
+    secrets = [CounterGoal("gossip", f"b{n}", f"Secret number {n}.") for n in range(count)]
+    scheduler = LLMScheduler(llm, 1, 5)
+    await invent_cast(scheduler, secrets, GameSettings(), RoomTheme(), "", random.Random(1))
+    # Casts of 3 failed at 3150 tokens, all spent on reasoning.
+    assert llm.castings[0].max_tokens == 6000 + 900 * count
+
+
+@pytest.mark.parametrize("calls", [(), (ToolCall("cast", '{"characters": [{"num'),)])
+async def test_an_answer_that_ran_out_of_room_is_logged_as_such(
+    tmp_path: Path, calls: tuple[ToolCall, ...]
+) -> None:
     class Rambling(ScriptedLLM):
         async def complete(self, request: LLMRequest) -> LLMReply:
             self.castings.append(request)
-            return LLMReply(reasoning="Let me think...", cut_short=True)
+            return LLMReply(reasoning="Let me think...", tool_calls=calls, cut_short=True)
 
     llm = Rambling()
     path = tmp_path / "calls.sqlite"
     scheduler = LLMScheduler(llm, 1, 5, CallLog(path))
     await invent_cast(scheduler, SECRETS, GameSettings(), RoomTheme(), "", random.Random(1))
     await scheduler.aclose()
-    # Two casts of 3 failed at 3150 tokens, all spent on reasoning.
-    assert (llm.castings[0].max_tokens or 0) >= 2 * 3150
     with sqlite3.connect(path) as db:
         status = db.execute("SELECT status FROM llm_calls").fetchone()[0]
-    assert status == "the answer was cut short before the cast"
+    assert status == "the answer was cut short"
 
 
 async def test_the_model_is_not_sent_looking_for_a_setting_nobody_gave() -> None:

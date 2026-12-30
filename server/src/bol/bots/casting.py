@@ -36,6 +36,7 @@ TOKENS_BASE = 6000
 TOKENS_PER_CHARACTER = 900
 """Far more than a cast takes: the model reasons first, at times drafting all of it, and with no
 room left for the answer the whole wait was for nothing. The timeout is what bounds the wait."""
+CUT_SHORT = "the answer was cut short"
 MAX_SETTING_CHARS = 300
 MAX_STORY_CHARS = 1000
 MAX_TIES_TOLD = 2
@@ -237,12 +238,11 @@ def _read(
     left out, not the whole cast."""
     call = next((c for c in reply.tool_calls if c.name == TOOL_NAME), None)
     if call is None:
-        why = "was cut short before the cast" if reply.cut_short else "contains no cast"
-        raise LLMError(f"the answer {why}")
+        raise LLMError(CUT_SHORT if reply.cut_short else "the answer contains no cast")
     try:
         arguments: Any = json.loads(call.arguments)
     except ValueError as e:
-        raise LLMError("the cast is not valid JSON") from e
+        raise LLMError(CUT_SHORT if reply.cut_short else "the cast is not valid JSON") from e
     entries: object = None
     setting: object = None
     story: object = None
