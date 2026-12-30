@@ -207,6 +207,58 @@ async def test_everyone_shares_the_story_and_knows_their_tie() -> None:
     assert all("The bridge" not in b._system for b in s.bots)  # pyright: ignore[reportPrivateUsage]
 
 
+async def test_both_ends_of_a_tie_know_about_it() -> None:
+    s = Stage(bots=3)
+    s.llm.cast = cast_call(
+        character(1, "Al", tie="You owe Bo a boat.", tie_other_side="Al owes you a boat."),
+        character(2, "Bo", tie="You miss Zed.", tie_other_side="Bo misses you."),  # not here
+        character(3, "Cy", tie="You envy Al.", tie_other_side="Somebody envies you."),  # who?
+    )
+    await s.start()
+    ties = {b.personality.name: b.personality.tie for b in s.bots}
+    assert ties == {"Al": "You owe Bo a boat.", "Bo": "Al owes you a boat.", "Cy": "You envy Al."}
+
+
+async def test_nobody_is_told_about_too_many_ties() -> None:
+    s = Stage(bots=4)
+    fans = [
+        character(n, f"N{n}", tie="You admire Al.", tie_other_side=f"N{n} admires you.")
+        for n in (2, 3, 4)
+    ]
+    s.llm.cast = cast_call(character(1, "Al"), *fans)
+    await s.start()
+    al = next(b.personality for b in s.bots if b.personality.name == "Al")
+    assert al.tie.count("admires you") == 2
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [
+        ("You are Al, the baker.", "the baker"),
+        ("Tu es Al, le boulanger", "le boulanger"),
+        ("Al: the baker", "the baker"),
+        ("the baker, Bo's brother", "the baker, Bo's brother"),
+    ],
+)
+async def test_a_role_does_not_repeat_the_name(role: str, expected: str) -> None:
+    s = Stage()
+    s.llm.cast = cast_call(character(1, "Al", role=role))
+    await s.start()
+    assert f"You are Al, {expected}.\n" in s.bots[0]._system  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_the_setting_opens_the_story() -> None:
+    s = Stage()
+    arguments = {
+        "setting": "This is a ski resort.",
+        "story": "The lift stopped.",
+        "characters": [character(1, "Al")],
+    }
+    s.llm.cast = ToolCall("cast", json.dumps(arguments))
+    await s.start()
+    assert "This is a ski resort. The lift stopped." in s.bots[0]._system  # pyright: ignore[reportPrivateUsage]
+
+
 def test_every_tone_and_language_is_covered() -> None:
     for tone in get_args(Tone):
         assert len(mood([tone])) > 20

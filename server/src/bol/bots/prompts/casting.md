@@ -16,11 +16,18 @@ It sets the tone in which the story is told. It is not the subject.
 $mood
 
 # First, the story
-Write it in 3 to 5 sentences, as what everybody here knows:
-- what has happened, and what may happen today;
+It turns on one concrete event that everybody lived through and that left traces people can point
+at: a fire, a wedding called off, a lift that stopped halfway. Not a mood, not vague strangeness.
+
+First, setting: one sentence on what this place is in the story. It names the setting given above
+in plain words, and says what the main things on the stage are there. In a harbour town, a well
+may be the old customs well, where the crews still draw their water.
+
+Then, story: 3 to 5 sentences, as what everybody here knows:
+- the event, named outright in the first sentence, and what may happen today because of it;
 - what is at stake for the people who live here;
 - the question that divides them, with at least two sides.
-Do not solve it, name no characters, do not say where any object, place or person is now, and
+Do not solve it, name no characters, do not say where any object or person is now, and
 never hint at the secret aims you are given: every character will read this story.
 $earlier_stories
 
@@ -36,10 +43,14 @@ $earlier_stories
   they treat strangers.
 - name: a first name or nickname people can easily type, one or two words, 20 characters at most.
   All different. It must not hint at the secret. Avoid the names most stories reach for.
-- role: who they are in the story, in a few words, continuing "You are <name>, ...".
+- role: who they are in the story, in a few words, such as "the baker's widow". Only that: no
+  name, and no "you are" in front.
 - backstory: one or two short sentences, in the third person, on what the story did to them.
-- tie: one sentence, in the second person, on what is between them and another character of this
-  cast, by name: a debt, a quarrel, a love, a suspicion. The other one must know about it too.
+- tie: one sentence, speaking to this character as "you", on what is between them and one other
+  character of this cast, by name: a debt, a quarrel, a love, a suspicion. Something they would
+  bring up when they meet. Spread the ties: name nobody more than twice.
+- tie_other_side: the same matter as the other one sees it: one sentence speaking to that other
+  character as "you", and naming this one. The two must agree on the facts, not on who is right.
 - traits: 3 to 5 short ones that change how they act.
 - speaking_style: one sentence precise enough to recognise them without their name.
 - motive: one sentence, in the second person, on why their secret aim matters to them. Do not

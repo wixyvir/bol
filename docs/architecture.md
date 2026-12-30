@@ -148,9 +148,11 @@ three answers the player can pick instead of typing.
 
 As built in milestone 4 (`bots/casting.py`): goals are dealt when the host starts, characters are
 written for the counter-goals, then the bots join and the timer starts. The call first writes a
-shared story that every bot knows: what happened, what is at stake, what divides people. It grows
+shared story that every bot knows: what this place is, one concrete event that left traces, what
+is at stake, what divides people. It grows
 out of the room's Context, or out of random words when there is none; the scene is only its stage
-and the moods its tone. Each character then gets a part in it and a tie to another one. The server
+and the moods its tone. Each character then gets a part in it and a tie to another one, and
+both are told their side of it. The server
 draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
 because a model left alone keeps writing the same few. A character that fails validation is
 replaced by a hand-written one; if the whole call fails or takes over 60 s, waiting for a free slot included, the round starts with a

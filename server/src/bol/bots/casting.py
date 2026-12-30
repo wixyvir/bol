@@ -6,11 +6,19 @@ a character: written ones step in.
 import json
 import logging
 import random
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 from bol.bots.counter_goals import CounterGoal
 from bol.bots.personality import Personality, mentions, pick_personalities
@@ -25,8 +33,11 @@ TOOL_NAME = "cast"
 Honesty = Literal["honest", "evasive", "deceitful"]
 
 TOKENS_BASE = 1800
-TOKENS_PER_CHARACTER = 400
+TOKENS_PER_CHARACTER = 450
+MAX_SETTING_CHARS = 300
 MAX_STORY_CHARS = 1000
+MAX_TIES_TOLD = 2
+"""How many characters may have a tie to the same one, who hears about each of them."""
 INSPIRATIONS = 3
 PRIORITY = 0
 """As urgent as an answer to a human: a whole room is waiting."""
@@ -39,7 +50,7 @@ class Cast:
     invented: int
     """How many are new; the others are written ones."""
     story: str = ""
-    """What they are all caught up in, besides the room's context."""
+    """What this place is and what they are all caught up in, besides the room's context."""
 
 
 class _Character(BaseModel):
@@ -54,6 +65,7 @@ class _Character(BaseModel):
     traits: list[str]
     honesty: Honesty
     tie: str = Field(default="", description="What is between them and another character")
+    tie_other_side: str = Field(default="", description="The same, told to that other character")
     speaking_style: str
     motive: str
 
@@ -61,6 +73,15 @@ class _Character(BaseModel):
     @classmethod
     def _plain_name(cls, v: str) -> str:
         return " ".join(v.split()).strip("\"'.")
+
+    @field_validator("role")
+    @classmethod
+    def _only_the_role(cls, v: str, info: ValidationInfo) -> str:
+        """Models like to write "You are Al, the baker", in any language: keep "the baker"."""
+        name = info.data.get("name")
+        if not name:
+            return v
+        return re.sub(rf"^\W*(\w+\s+){{0,3}}{re.escape(name)}\s*[,:]\s*", "", v).rstrip(" .")
 
     @field_validator("role", "backstory", "speaking_style", "motive")
     @classmethod
@@ -70,7 +91,7 @@ class _Character(BaseModel):
             raise ValueError("must not be empty")
         return text[:400]
 
-    @field_validator("tie", mode="before")
+    @field_validator("tie", "tie_other_side", mode="before")
     @classmethod
     def _optional(cls, v: object) -> str:
         """A bonus: without a usable one, the character still plays."""
@@ -88,7 +109,7 @@ def _tool() -> Mapping[str, Any]:
     character.pop("title", None)
     for prop in character["properties"].values():
         prop.pop("title", None)
-    character["required"].append("tie")  # asked for, but not insisted on
+    character["required"] += ["tie", "tie_other_side"]  # asked for, but not insisted on
     return {
         "type": "function",
         "function": {
@@ -97,13 +118,17 @@ def _tool() -> Mapping[str, Any]:
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "setting": {
+                        "type": "string",
+                        "description": "What this place is in the story, in one sentence",
+                    },
                     "story": {
                         "type": "string",
                         "description": "What everybody here knows, in 3 to 5 sentences",
                     },
                     "characters": {"type": "array", "items": character},
                 },
-                "required": ["story", "characters"],
+                "required": ["setting", "story", "characters"],
             },
         },
     }
@@ -136,11 +161,12 @@ async def invent_cast(
         timeout_s=timeout_s,
     )
     found: dict[int, Personality] = {}
+    other_sides: dict[int, str] = {}
     story = ""
 
     def read(reply: LLMReply) -> None:
-        nonlocal story, found
-        story, found = _read(reply, len(secrets))
+        nonlocal story, found, other_sides
+        story, found, other_sides = _read(reply, len(secrets))
 
     try:
         await scheduler.complete(request, PRIORITY, read)
@@ -155,16 +181,28 @@ async def invent_cast(
         spare = pick_personalities(len(missing), rng, names)
         found |= {n: spare.pop() for n in missing}
     everyone = [found[n] for n in range(len(secrets))]
-    return Cast(
-        [_with_known_tie(p, everyone) for p in everyone], len(everyone) - len(missing), story
-    )
+    return Cast(_tied(everyone, other_sides), len(everyone) - len(missing), story)
 
 
-def _with_known_tie(personality: Personality, everyone: Sequence[Personality]) -> Personality:
-    """Forget a tie to someone who did not make it into the cast."""
-    if any(mentions(personality.tie, p.name) for p in everyone if p is not personality):
-        return personality
-    return personality.model_copy(update={"tie": ""})
+def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> list[Personality]:
+    """Tell both ends of every tie about it. One to someone who did not make it into the cast is
+    forgotten."""
+    ties: list[list[str]] = [[] for _ in everyone]
+    told: list[list[str]] = [[] for _ in everyone]
+    for n, p in enumerate(everyone):
+        other = next(
+            (m for m, o in enumerate(everyone) if m != n and mentions(p.tie, o.name)), None
+        )
+        if other is None:
+            continue
+        ties[n].append(p.tie)
+        side = other_sides.get(n, "")
+        if mentions(side, p.name) and len(told[other]) < MAX_TIES_TOLD:
+            told[other].append(side)
+    return [
+        p.model_copy(update={"tie": " ".join(own + heard)})
+        for p, own, heard in zip(everyone, ties, told, strict=True)
+    ]
 
 
 def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Random) -> str:
@@ -187,8 +225,9 @@ def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Ran
     return "\n".join(lines)
 
 
-def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality]]:
-    """The story, and characters by slot. Unusable ones are left out, not the whole cast."""
+def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality], dict[int, str]]:
+    """The story, characters by slot, and the other side of their ties. Unusable ones are
+    left out, not the whole cast."""
     call = next((c for c in reply.tool_calls if c.name == TOOL_NAME), None)
     if call is None:
         raise LLMError("the answer contains no cast")
@@ -197,18 +236,20 @@ def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality]]:
     except ValueError as e:
         raise LLMError("the cast is not valid JSON") from e
     entries: object = None
+    setting: object = None
     story: object = None
     if isinstance(arguments, dict):
         fields = cast(dict[str, Any], arguments)
-        entries, story = fields.get("characters"), fields.get("story")
+        entries, setting, story = (fields.get(k) for k in ("characters", "setting", "story"))
     if not isinstance(entries, list):
         raise LLMError("the cast has no characters")
     found: dict[int, Personality] = {}
+    other_sides: dict[int, str] = {}
     names: set[str] = set()
     for entry in cast(list[Any], entries):
         try:
             character = _Character.model_validate(entry)
-            personality = Personality(**character.model_dump(exclude={"number"}))
+            personality = Personality(**character.model_dump(exclude={"number", "tie_other_side"}))
         except ValidationError as e:
             error = e.errors()[0]
             log.info("unusable character: %s %s", error["loc"], error["msg"])
@@ -217,7 +258,15 @@ def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality]]:
         if not 0 <= slot < count or slot in found or personality.name.casefold() in names:
             continue
         found[slot] = personality
+        other_sides[slot] = character.tie_other_side
         names.add(personality.name.casefold())
     if not found:
         raise LLMError("no character in the cast is usable")
-    return " ".join(story.split())[:MAX_STORY_CHARS] if isinstance(story, str) else "", found
+    told = _text(story, MAX_STORY_CHARS)
+    if told:  # a setting alone is no story
+        told = f"{_text(setting, MAX_SETTING_CHARS)} {told}".strip()
+    return told, found, other_sides
+
+
+def _text(value: object, limit: int) -> str:
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
