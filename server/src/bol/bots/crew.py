@@ -102,6 +102,7 @@ class BotCrew:
     async def _cast(self, ready: Callable[[], None]) -> None:
         """Nothing carries over between rounds but what to avoid: every cast is new."""
         service, room = self._service, self._room
+        players = [p.name for p in room.humans]
         try:
             cast = await invent_cast(
                 service.scheduler,
@@ -114,10 +115,11 @@ class BotCrew:
                 self._stories,
                 service.casting_timeout_s,
                 {"round": self._round_id},
+                players,
             )
         except Exception:  # the round must start all the same
             log.exception("room %s: casting failed", room.id)
-            cast = Cast(pick_personalities(len(self._secrets), self._rng), invented=0)
+            cast = Cast(pick_personalities(len(self._secrets), self._rng, players), invented=0)
         self._casting = None
         self._earlier += [f"{p.name}, {p.role}" for p in cast.personalities]
         del self._earlier[:-MAX_EARLIER]
