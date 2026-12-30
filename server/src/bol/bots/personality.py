@@ -23,6 +23,8 @@ class Personality(BaseModel):
     honesty: Literal["honest", "evasive", "deceitful"]
     """How far they go for their secret: refuse to lie, dodge the question, or lie outright."""
     speaking_style: str
+    voice: Literal["female", "male", ""] = ""
+    """What they sound like to players who listen; empty for no preference."""
     tie: str = ""
     """What is between them and other characters of the cast, in the second person."""
     motive: str = ""

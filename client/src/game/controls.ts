@@ -11,11 +11,14 @@ const ACTIONS: Record<string, Action> = {
   Digit3: "reply3",
 };
 
+const TALK_KEY = "KeyV";
+
 /**
  * Keyboard and mouse input for a third-person camera.
  *
  * WASD / arrows move relative to where the camera looks. Click the canvas to capture the mouse
- * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F, Enter and 1 to 3 are actions.
+ * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F, Enter and 1 to 3 are actions;
+ * V is held to talk.
  */
 export class Controls {
   yaw = Math.PI; // camera starts behind the avatar, looking towards +Z
@@ -27,6 +30,8 @@ export class Controls {
   constructor(
     private readonly canvas: HTMLElement,
     onAction: (action: Action) => void,
+    /** The push-to-talk key went down or up. */
+    onTalk: (down: boolean) => void,
   ) {
     const signal = this.abort.signal;
     window.addEventListener(
@@ -34,6 +39,7 @@ export class Controls {
       (e) => {
         if (isTyping(e)) return;
         this.keys.add(e.code);
+        if (e.code === TALK_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) onTalk(true);
         const action = ACTIONS[e.code];
         if (!action || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         // Enter on a focused button presses that button, nothing else.
@@ -43,8 +49,22 @@ export class Controls {
       },
       { signal },
     );
-    window.addEventListener("keyup", (e) => this.keys.delete(e.code), { signal });
-    window.addEventListener("blur", () => this.keys.clear(), { signal });
+    window.addEventListener(
+      "keyup",
+      (e) => {
+        this.keys.delete(e.code);
+        if (e.code === TALK_KEY) onTalk(false);
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "blur", // no keyup will come: do not keep walking, or listening
+      () => {
+        this.keys.clear();
+        onTalk(false);
+      },
+      { signal },
+    );
     canvas.addEventListener("click", () => this.captureMouse(), { signal });
     document.addEventListener(
       "mousemove",

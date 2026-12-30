@@ -13,13 +13,16 @@ export class Player {
   readonly messages: ServerMessage[] = [];
   /** What the client sent, moves left out. */
   readonly sent: ClientMessage[] = [];
+  /** Pieces of what the player said into the microphone. */
+  audioFrames = 0;
   private snapshot: SnapshotMsg | undefined;
   private id = "";
 
   private constructor(readonly page: Page) {
     page.on("websocket", (ws) => {
       ws.on("framesent", ({ payload }) => {
-        const msg = JSON.parse(String(payload)) as ClientMessage;
+        if (typeof payload !== "string") return void this.audioFrames++;
+        const msg = JSON.parse(payload) as ClientMessage;
         if (msg.type !== "move") this.sent.push(msg);
       });
       ws.on("framereceived", ({ payload }) => {

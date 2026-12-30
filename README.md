@@ -7,10 +7,11 @@ mislead or lie.
 - Product requirements: [docs/prd.md](docs/prd.md)
 - Technical architecture and milestones: [docs/architecture.md](docs/architecture.md)
 
-**Status: milestone 4, full prototype.** Players join from a shared link, get a secret goal each,
+**Status: milestone 5, voice.** Players join from a shared link, get a secret goal each,
 carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
 Up to 10 bots live in the scene, each with a secret of its own. The AI invents new ones for every
-round, from the room's story and the mood the host picks. Voice comes in milestone 5.
+round, from the room's story and the mood the host picks. Each player can turn on voice, to hear
+the bots, to talk instead of typing, or both.
 
 ## Layout
 
@@ -21,13 +22,14 @@ server/          Python 3.12, FastAPI + asyncio: rooms, game logic, bots
   src/bol/world/   scene manifest, walkable grid, pathfinding
   src/bol/bots/    bots: body, mind, senses, secrets, casting, prompts
   src/bol/llm/     OpenAI-compatible client, call scheduler, call log
+  src/bol/voice/   optional voice: bots speak, players talk
   tests/
 client/          TypeScript + Three.js, built with Vite
   src/protocol/    types generated from the server's Pydantic models
 assets/          scene.glb (rendered), scene.json (manifest read by server and client),
                  scene.md (description for the bots) and names.json (translations)
-tools/           scene build scripts, protocol schema export, fake language model,
-                 round simulation, call log report
+tools/           scene build scripts, protocol schema export, fake language model
+                 and voices, voice check, round simulation, call log report
 docs/            PRD and architecture
 ```
 
@@ -63,6 +65,7 @@ room.
 | F | Drop what you carry |
 | Enter | Chat with players nearby; bots wait while you type |
 | 1 to 3 | Pick a reply suggested by a bot (or click it) |
+| V (hold) | Talk, once "Talk" is turned on |
 
 To run everything from the Python server alone, as in production, build the client once with
 `npm run build`: the server then serves `client/dist` on http://localhost:8000.
@@ -88,8 +91,11 @@ No key at hand? A stand-in that answers by dice roll shows bots moving and talki
 ```bash
 uv run --project server python tools/fake_llm.py
 # in another terminal, from server/
-LLM_BASE_URL=http://127.0.0.1:8009/v1 LLM_API_KEY=fake uv run bol-server
+LLM_BASE_URL=http://127.0.0.1:8009/v1 LLM_API_KEY=fake \
+  VOICE_BASE_URL=http://127.0.0.1:8009/v1 VOICE_API_KEY=fake uv run bol-server
 ```
+
+It also stands in for voice: bots hum, and what you say becomes "I can hear you, for 3 seconds."
 
 If bots are too hasty or too slow for your group, `BOL_BOT_PACE` stretches their pauses: 2 is twice
 as calm, 0.5 twice as lively.
@@ -101,6 +107,29 @@ expires on its own. Only the account running the server can read it. After a pla
 `uv run --project server python tools/report_calls.py bots.sqlite` sums it up. Prompts, moods and
 inspirations are in `server/src/bol/bots/prompts/`, the written stand-in characters in
 `server/src/bol/bots/personalities.json`.
+
+### Voice
+
+Voice is optional twice over: under the chat, each player turns on **Hear bots** and **Talk**
+separately. Both are off at first, and the browser remembers the choice. Text always works and
+always shows, before any sound.
+
+It runs on Mistral only. With a Mistral key in `LLM_API_KEY` there is nothing to set up; if your
+bots use another provider, put a Mistral key in `VOICE_API_KEY`. Set `VOICE_TTS_MODEL=` or
+`VOICE_STT_MODEL=` (empty) to take one half away from everyone. Check that your key works, for well
+under a cent:
+
+```bash
+cd server && uv run python ../tools/check_voice.py    # or "check_voice.py fr"
+```
+
+- **Microphones need HTTPS**, or `localhost`: that is a rule of browsers. Friends who join over plain
+  HTTP on your network can hear bots and type, but not talk.
+- **Cost:** bot speech is paid by the character, and only when somebody within earshot listens;
+  players' speech is paid by the minute, only while they hold the key. In late 2026 that was about
+  $13 per million characters and $0.008 per minute.
+- **Privacy:** what players say goes to Mistral to be written down. The game server does not store
+  the audio. The text is a chat message like any other, so it can end up in the bots' call log.
 
 ### Docker
 
@@ -199,6 +228,13 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
   it talks to nobody in particular) has had time to read the last line, is not typing, and is not
   talking with another bot. It drops the line after 30 seconds, unless it is an answer: those skip
   the queue and are always said. A bot that talks to you stays put, with time for you to read and reply.
+- When a bot speaks and somebody in earshot listens, the server asks for the audio and sends the text
+  at once. Listeners get an unguessable id with it and stream the audio from `/api/speech/{id}`, so
+  sound never delays the game's WebSocket. It plays from where the bot stands. Bots leave listeners
+  time to hear a line out, and a line cut short by a new one fades.
+- A player who talks sends 16 kHz audio over the WebSocket, at most 20 seconds at a time. The server
+  streams it to the transcriber, shows the player their words, and turns the result into a normal
+  chat message. Bots wait meanwhile, as they do for typing.
 - Bots suggest up to 3 replies with what they say. They come from the same model call and only go
   to the player concerned.
 - Bots avoid repeating their last lines, do what they agree to (follow, lead the way, hand over an

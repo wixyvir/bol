@@ -15,6 +15,7 @@ from bol.game.room import Room
 from bol.game.settings import MAX_BOTS
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import ErrorMsg
+from bol.voice.speech import CastVoices, SpeechService
 from bol.world.navigation import Navigator
 from bol.world.scene import SceneManifest
 
@@ -39,7 +40,9 @@ class BotService:
         debug: bool = False,
         pace: float = 1.0,
         casting_timeout_s: float = 60.0,
+        speech: SpeechService | None = None,
     ) -> None:
+        self.speech = speech
         self.scheduler = scheduler
         self.navigator = Navigator(scene)
         self.scene_description = scene_description
@@ -50,8 +53,11 @@ class BotService:
 
     def attach(self, room: Room) -> None:
         room.bots = BotCrew(self, room)
+        room.can_listen = self.speech is not None
 
     async def aclose(self) -> None:
+        if self.speech is not None:
+            await self.speech.aclose()
         await self.scheduler.aclose()
 
 
@@ -123,6 +129,9 @@ class BotCrew:
                 ErrorMsg(code="no_new_characters", message="the model invented no characters")
             )
         floor = Floor(room, service.pace)
+        voices = (
+            CastVoices(service.speech, room.theme.language, self._rng) if service.speech else None
+        )
         crowd = max(1.0, len(self._secrets) / CALM_CROWD)
         self._bots = [
             Bot(
@@ -136,6 +145,7 @@ class BotCrew:
                 service.pace,
                 bot_id,
                 crowd,
+                voices,
             )
             for bot_id, personality in zip(self._secrets, cast.personalities, strict=True)
         ]

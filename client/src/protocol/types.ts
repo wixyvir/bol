@@ -7,10 +7,11 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v5. Generated, do not edit.
+ * BOL WebSocket protocol v6. Generated, do not edit.
  */
 export interface Protocol {
-  client: JoinMsg | MoveMsg | ConfigureMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg;
+  client:
+    JoinMsg | MoveMsg | ConfigureMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg | ListenMsg | TalkMsg;
   server:
     | WelcomeMsg
     | PlayerJoinedMsg
@@ -22,6 +23,7 @@ export interface Protocol {
     | GoalMsg
     | InteractionMsg
     | ChatMsg
+    | CaptionMsg
     | BotDebugMsg
     | ErrorMsg;
 }
@@ -132,6 +134,32 @@ export interface TypingMsg {
   active: boolean;
 }
 /**
+ * Whether the player wants to hear bots. Off until they say so.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "ListenMsg".
+ */
+export interface ListenMsg {
+  type: "listen";
+  active: boolean;
+}
+/**
+ * Push-to-talk. Between ``start`` and ``stop``, the client sends binary frames of 16 kHz
+ * 16-bit little-endian mono audio, each within ``max_message_bytes``. The words then arrive like a
+ * typed ``say``.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "TalkMsg".
+ */
+export interface TalkMsg {
+  type: "talk";
+  action: "start" | "stop";
+  /**
+   * Chosen by the client, echoed back in captions
+   */
+  talk_id: number;
+}
+/**
  * Sent once after a successful ``join``.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -155,6 +183,14 @@ export interface WelcomeMsg {
    * How far a chat message carries, in metres
    */
   chat_radius: number;
+  /**
+   * Bots can speak out loud on this server
+   */
+  can_listen: boolean;
+  /**
+   * Players can talk instead of typing on this server
+   */
+  can_talk: boolean;
   round_state: RoundState;
   spawn: EntityState;
   players: PlayerInfo[];
@@ -390,6 +426,26 @@ export interface ChatMsg {
    * Replies to offer. Only sent to the player a bot talks to
    */
   suggestions: string[];
+  /**
+   * The line out loud, at ``/api/speech/{speech_id}``. Only sent to who listens
+   */
+  speech_id: string | null;
+}
+/**
+ * How writing down what you say is going. Only sent to you; everyone in earshot gets the
+ * words as ``chat`` once they are ``said``.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "CaptionMsg".
+ */
+export interface CaptionMsg {
+  type: "caption";
+  talk_id: number;
+  state: "live" | "said" | "nothing" | "failed";
+  /**
+   * The words so far, while ``live``
+   */
+  text: string;
 }
 /**
  * A bot's mind laid bare, twice a second. Only sent when the server runs with

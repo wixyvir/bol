@@ -32,7 +32,7 @@ from bol.game.settings import (
 )
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 
 
 class _Message(BaseModel):
@@ -178,8 +178,34 @@ class TypingMsg(_Message):
     active: bool
 
 
+class ListenMsg(_Message):
+    """Whether the player wants to hear bots. Off until they say so."""
+
+    type: Literal["listen"] = "listen"
+    active: bool
+
+
+class TalkMsg(_Message):
+    """Push-to-talk. Between ``start`` and ``stop``, the client sends binary frames of 16 kHz
+    16-bit little-endian mono audio, each within ``max_message_bytes``. The words then arrive like a
+    typed ``say``."""
+
+    type: Literal["talk"] = "talk"
+    action: Literal["start", "stop"]
+    talk_id: int = Field(ge=0, description="Chosen by the client, echoed back in captions")
+
+
 AnyClientMessage = (
-    JoinMsg | MoveMsg | ConfigureMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg
+    JoinMsg
+    | MoveMsg
+    | ConfigureMsg
+    | StartMsg
+    | InteractMsg
+    | DropMsg
+    | SayMsg
+    | TypingMsg
+    | ListenMsg
+    | TalkMsg
 )
 ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
 client_message_adapter: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
@@ -221,6 +247,8 @@ class WelcomeMsg(_Message):
     tick_hz: int
     interact_range: float = Field(description="Reach for objects and players, in metres")
     chat_radius: float = Field(description="How far a chat message carries, in metres")
+    can_listen: bool = Field(description="Bots can speak out loud on this server")
+    can_talk: bool = Field(description="Players can talk instead of typing on this server")
     round_state: RoundState
     spawn: EntityState
     players: list[PlayerInfo]
@@ -336,6 +364,20 @@ class ChatMsg(_Message):
     suggestions: list[str] = Field(
         default=[], description="Replies to offer. Only sent to the player a bot talks to"
     )
+    speech_id: str | None = Field(
+        default=None,
+        description="The line out loud, at ``/api/speech/{speech_id}``. Only sent to who listens",
+    )
+
+
+class CaptionMsg(_Message):
+    """How writing down what you say is going. Only sent to you; everyone in earshot gets the
+    words as ``chat`` once they are ``said``."""
+
+    type: Literal["caption"] = "caption"
+    talk_id: int
+    state: Literal["live", "said", "nothing", "failed"]
+    text: str = Field(description="The words so far, while ``live``")
 
 
 class BotDebugMsg(_Message):
@@ -385,6 +427,7 @@ ServerMessage = Annotated[
     | GoalMsg
     | InteractionMsg
     | ChatMsg
+    | CaptionMsg
     | BotDebugMsg
     | ErrorMsg,
     Field(discriminator="type"),

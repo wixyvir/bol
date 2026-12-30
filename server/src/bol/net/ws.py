@@ -19,12 +19,15 @@ from bol.net.protocol import (
     ErrorMsg,
     InteractMsg,
     JoinMsg,
+    ListenMsg,
     MoveMsg,
     SayMsg,
     StartMsg,
+    TalkMsg,
     TypingMsg,
     client_message_adapter,
 )
+from bol.voice.talk import Talk
 
 log = logging.getLogger(__name__)
 
@@ -43,10 +46,13 @@ class _Reject(Exception):
         self.close_code = close_code
 
 
-async def _receive_message(ws: WebSocket, max_bytes: int) -> AnyClientMessage:
+async def _receive_message(ws: WebSocket, max_bytes: int) -> AnyClientMessage | bytes:
     event = await ws.receive()
     if event["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(event.get("code", 1000))
+    audio = event.get("bytes")
+    if audio is not None and len(audio) <= max_bytes:
+        return audio
     text = event.get("text")
     # Uvicorn already refuses frames over ws_max_size before buffering them (see main.run);
     # this re-checks in UTF-8 bytes, not characters, for other servers and the test client.
@@ -67,6 +73,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
     outbox.start()
     room: Room | None = rooms.get(room_id)
     player: Player | None = None
+    talk: Talk | None = None
     try:
         if room is None:
             raise _Reject("room_not_found", "this room does not exist", CLOSE_ROOM_NOT_FOUND)
@@ -87,6 +94,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             player = room.join(first.name, outbox, first.resume_token)
         except RoomFullError as e:
             raise _Reject("room_full", "this room is full", CLOSE_ROOM_FULL) from e
+        talk = Talk(room, player, ws.app.state.transcriber)
 
         while True:
             try:
@@ -99,6 +107,14 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             if player.outbox is not outbox:
                 break  # the player came back on a new connection: this one no longer counts
             match msg:
+                case bytes():
+                    talk.feed(msg)
+                case TalkMsg(action="start"):
+                    talk.start(msg.talk_id)
+                case TalkMsg():
+                    talk.stop()
+                case ListenMsg():
+                    room.set_listening(player.id, msg.active)
                 case MoveMsg():
                     room.apply_move(player.id, msg.position, msg.rotation, msg.seq)
                 case ConfigureMsg():
@@ -124,6 +140,8 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        if talk is not None:
+            talk.close()
         if room is not None and player is not None:
             room.leave(player.id, outbox)
         await outbox.aclose()

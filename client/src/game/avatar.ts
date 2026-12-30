@@ -15,6 +15,8 @@ export class Avatar {
   private readonly label: HTMLDivElement;
   private readonly tag: CSS2DObject;
   readonly bubble: Bubble;
+  /** Where the voice comes from. */
+  readonly mouth: THREE.Object3D;
   /** Just above the name tag. */
   readonly bubbleAnchor = new THREE.Object3D();
 
@@ -24,6 +26,7 @@ export class Avatar {
     body.position.y = 0.55;
     const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 0), mat);
     head.position.y = 1.4;
+    this.mouth = head;
     const nose = new THREE.Mesh(
       new THREE.ConeGeometry(0.08, 0.25, 5),
       new THREE.MeshStandardMaterial({ color: 0x333333, flatShading: true }),

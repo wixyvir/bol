@@ -6,6 +6,7 @@ import { clockText, endReasonText, ordinal } from "./format";
 import { SuggestedReplies } from "./replies";
 import { messageScreen } from "./screens";
 import { type RoundSettings, SettingsPanel } from "./settings";
+import { VoicePanel } from "./voice";
 import { GOAL_TEXTS, type Language, LANGUAGES } from "./texts";
 
 const TOAST_MS = 4000;
@@ -33,6 +34,7 @@ export class Hud {
   private readonly prompt = el("div", { className: "prompt" });
   private readonly toasts = el("div", { className: "toasts", attrs: { role: "status" } });
   private readonly chat: ChatBox;
+  readonly voice = new VoicePanel();
   readonly debug = new BotDebugPanel();
   readonly replies: SuggestedReplies;
   private podium: HTMLElement | undefined;
@@ -65,6 +67,7 @@ export class Hud {
       onTyping: actions.onTyping,
       onDone: actions.onChatDone,
     });
+    this.chat.root.append(this.voice.root);
     this.replies = new SuggestedReplies(actions.onSay);
     this.settings = new SettingsPanel(actions.onConfigure);
     this.round.append(this.settings.root, this.roundBody);

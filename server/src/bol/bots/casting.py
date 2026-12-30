@@ -64,6 +64,9 @@ class _Character(BaseModel):
     backstory: str
     traits: list[str]
     honesty: Honesty
+    voice: Literal["female", "male", ""] = Field(
+        default="", description="The voice that suits them; empty if either would"
+    )
     tie: str = Field(default="", description="What is between them and another character")
     tie_other_side: str = Field(default="", description="The same, told to that other character")
     speaking_style: str
@@ -97,6 +100,12 @@ class _Character(BaseModel):
         """A bonus: without a usable one, the character still plays."""
         return " ".join(v.split())[:400] if isinstance(v, str) else ""
 
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _any_voice(cls, v: object) -> object:
+        """Not worth losing a character over either."""
+        return v if v in ("female", "male") else ""
+
     @field_validator("traits")
     @classmethod
     def _few(cls, v: list[str]) -> list[str]:
@@ -109,7 +118,7 @@ def _tool() -> Mapping[str, Any]:
     character.pop("title", None)
     for prop in character["properties"].values():
         prop.pop("title", None)
-    character["required"] += ["tie", "tie_other_side"]  # asked for, but not insisted on
+    character["required"] += ["voice", "tie", "tie_other_side"]  # asked for, but not insisted on
     return {
         "type": "function",
         "function": {

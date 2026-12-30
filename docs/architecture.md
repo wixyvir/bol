@@ -87,10 +87,13 @@ The server is the single source of truth for who is where, who holds what, who h
 | Client → server | `interact` | target id |
 | Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
+| Client → server | `listen` | whether the player wants to hear bots |
+| Client → server | `talk` | start or stop of push-to-talk; binary audio frames in between |
 | Client → server | `typing` | whether the player is writing, until a 5 s pause; an open chat box alone does not count. Repeated, expires after 6 s |
 | Server → client | `snapshot` | positions of all entities, held objects |
 | Server → client | `interaction` | what your `interact` did |
-| Server → client | `chat` | speaker, text, addressed to, suggested replies |
+| Server → client | `chat` | speaker, text, addressed to, suggested replies, speech id for who listens |
+| Server → client | `caption` | your own words while you talk, and what became of them |
 | Server → client | `settings` | language, context, tone tags, bot count; character ideas for the host only |
 | Server → client | `goal` | your private goal |
 | Server → client | `round` | state, timer, finishers, podium |
@@ -225,6 +228,23 @@ interface is in English.
 - The server loads Mistral’s preset voice list at startup; during `GENERATING` each bot gets a voice that fits its personality and the room language.
 - Voice cloning is out of scope.
 
+As built in milestone 5 (`bol/voice/`), voice is optional both ways: each player turns hearing and
+talking on separately, and both start off. Other differences from the plan above:
+
+- Bot audio does not use the game WebSocket. A `chat` message carries a speech id to those who
+  listen, and the browser streams `/api/speech/{id}` over HTTP. Half a megabyte of audio would
+  otherwise hold back snapshots on a slow connection.
+- Speech is only requested when somebody within earshot listens, so text-only games cost nothing.
+- Mistral streams 32-bit float samples at 24 kHz; the server forwards 16-bit ones, half the traffic.
+- The server does not wait for playback to end. `floor.py` estimates how long a line takes to hear.
+- The client plays audio with Web Audio panners at the bot's head. The listener is the avatar, not
+  the camera behind it.
+- The voice list loads when the first line is spoken. The casting call picks "female" or "male" for
+  each character; the server then prefers a voice nobody has, then a native one. Several room
+  languages have only one or two native voices, so other bots speak with an accent.
+- Names of players and bots are given to the transcriber, because saying a name is how to call a bot.
+- Limits: 20 s per talk, audio no faster than real time, 400 characters.
+
 **Later optimization:** Mistral also offers a realtime TTS WebSocket that takes text in pieces, so the bot can start speaking while the LLM is still generating its reply.
 
 **Facts checked on 2026-12-29** ([audio docs](https://docs.mistral.ai/studio/audio), [languages](https://docs.mistral.ai/studio/audio/specs-and-limits/languages), [realtime STT](https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime), [streaming TTS](https://docs.mistral.ai/studio/audio/text-to-speech/stream-speech), [Voxtral TTS launch](https://mistral.ai/news/voxtral-tts/))
@@ -235,7 +255,9 @@ interface is in English.
 | Transport | WebSocket, PCM 16 kHz in, text deltas out | HTTPS, server-sent audio chunks (`stream: true`) |
 | Languages | 46 languages and dialects | 39 languages |
 | Latency | Streaming delay set from 80 to 1,200 ms (default 480 ms) | About 0.8 s to first audio with PCM |
-| Price | Not confirmed in the docs read | $16 per million characters (launch post) |
+| Price | $0.008 per minute | $13 per million characters |
+
+Prices were checked on 2026-12-30 with third parties ([realtime STT](https://openrouter.ai/mistralai/voxtral-mini-transcribe-realtime-3), [TTS](https://www.digitalapplied.com/blog/voxtral-3-transcription-tts-models-price-preview)) that quote Mistral. The models are in public preview, so they may change.
 
 ## Build plan
 

@@ -33,7 +33,9 @@ class RoomManager:
         clock: Clock = time.monotonic,
         bots: BotService | None = None,
         names: Names | None = None,
+        can_talk: bool = False,
     ) -> None:
+        self._can_talk = can_talk
         self._bots = bots
         self._settings = settings
         self._scene = scene
@@ -70,6 +72,7 @@ class RoomManager:
             theme=theme,
             settings=GameSettings(bot_count=self._settings.bot_count if self._bots else 0),
         )
+        room.can_talk = self._can_talk
         if self._bots is not None:
             self._bots.attach(room)
         self._rooms[room_id] = room

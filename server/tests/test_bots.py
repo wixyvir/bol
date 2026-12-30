@@ -22,6 +22,7 @@ from bol.game.goals import Goal
 from bol.game.room import GameRules, MovementRules, Player, Room
 from bol.game.settings import GameSettings
 from bol.game.state import RoundState
+from bol.game.text import speakable
 from bol.llm.client import LLMError, LLMReply, LLMRequest, ToolCall
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import BotDebugMsg, ChatMsg, PlayerJoinedMsg, PlayerLeftMsg, SnapshotMsg
@@ -505,7 +506,7 @@ def test_action_validation() -> None:
 
 @pytest.mark.parametrize("length", [10, 199, 200, 201, 1000])
 def test_long_speech_is_cut_to_a_chat_line(length: int) -> None:
-    text = bot_module._speakable("word " * (length // 5) + "\x1b[0m", 200)  # pyright: ignore[reportPrivateUsage]
+    text = speakable("word " * (length // 5) + "\x1b[0m", 200)
     assert 0 < len(text) <= 200
     assert "\x1b" not in text
 

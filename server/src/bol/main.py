@@ -19,13 +19,20 @@ from bol.llm.client import LLM, OpenAILLM
 from bol.llm.log import CallLog
 from bol.llm.scheduler import LLMScheduler
 from bol.net import http, ws
+from bol.voice.client import MistralSynthesizer, MistralTranscriber, Synthesizer, Transcriber
+from bol.voice.speech import SpeechService
 from bol.world.scene import SceneManifest, load_manifest, load_names
 
 log = logging.getLogger("bol")
 
 
-def create_app(settings: Settings | None = None, llm: LLM | None = None) -> FastAPI:
-    """``llm`` replaces the configured language model, for tests."""
+def create_app(
+    settings: Settings | None = None,
+    llm: LLM | None = None,
+    synthesizer: Synthesizer | None = None,
+    transcriber: Transcriber | None = None,
+) -> FastAPI:
+    """``llm`` and the two voice services replace the configured ones, for tests."""
     settings = settings or get_settings()
     scene_glb = settings.assets_dir / "scene.glb"
     scene_json = settings.assets_dir / "scene.json"
@@ -34,8 +41,23 @@ def create_app(settings: Settings | None = None, llm: LLM | None = None) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        key = settings.voice_key
+        listens, speaks = transcriber, synthesizer
+        if listens is None and key and settings.voice.stt_model:
+            listens = MistralTranscriber(settings.voice, key)
+        if speaks is None and key and settings.voice.tts_model:
+            speaks = MistralSynthesizer(settings.voice, key)
         bots = _bot_service(settings, scene, llm)
-        rooms = RoomManager(settings, scene, bots=bots, names=names)
+        if bots is not None and speaks is not None:
+            bots.speech = SpeechService(speaks)
+        log.info(
+            "voice: players can %s and %s",
+            "hear bots" if bots is not None and bots.speech else "only read bots",
+            "talk" if listens else "only type",
+        )
+        rooms = RoomManager(settings, scene, bots=bots, names=names, can_talk=listens is not None)
+        app.state.speech = bots.speech if bots is not None else None
+        app.state.transcriber = listens
         app.state.rooms = rooms
         app.state.settings = settings
         rooms.start()

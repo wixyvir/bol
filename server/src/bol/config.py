@@ -10,6 +10,8 @@ from bol.game.settings import MAX_BOTS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+MISTRAL_URL = "https://api.mistral.ai/v1"
+
 
 class LLMSettings(BaseSettings):
     """The bots' language model: any OpenAI-compatible endpoint. Prefix ``LLM_``."""
@@ -18,7 +20,7 @@ class LLMSettings(BaseSettings):
 
     api_key: SecretStr = SecretStr("")
     """Without a key there are no bots. For a local server that needs none, set any value."""
-    base_url: str = "https://api.mistral.ai/v1"
+    base_url: str = MISTRAL_URL
     model: str = "mistral-large-4"
     reasoning_effort: str = "low"
     """Mistral Large 4 defaults to ``high``, far too slow for a conversation, and cannot turn
@@ -39,6 +41,22 @@ class LLMSettings(BaseSettings):
     @property
     def enabled(self) -> bool:
         return bool(self.api_key.get_secret_value())
+
+
+class VoiceSettings(BaseSettings):
+    """Bots that speak and players who talk, through Mistral. Prefix ``VOICE_``."""
+
+    model_config = SettingsConfigDict(env_prefix="VOICE_", env_file=".env", extra="ignore")
+
+    api_key: SecretStr = SecretStr("")
+    """Not needed when ``LLM_API_KEY`` is a Mistral key, see :attr:`Settings.voice_key`."""
+    base_url: str = MISTRAL_URL
+    tts_model: str = "voxtral-mini-tts-3-0"
+    """Text-to-speech, for bots. Empty: nobody can hear them."""
+    stt_model: str = "voxtral-mini-transcribe-realtime-3"
+    """Speech-to-text, for players. Empty: everybody types."""
+    timeout_s: float = Field(default=10.0, gt=0)
+    """To connect, and between two pieces of an answer."""
 
 
 class Settings(BaseSettings):
@@ -85,6 +103,7 @@ class Settings(BaseSettings):
     bot_debug: bool = False
     """Show every player what bots think and hide. For development only."""
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    voice: VoiceSettings = Field(default_factory=VoiceSettings)
 
     empty_room_ttl_s: float = 120.0
     """How long an empty room survives, so a page refresh or a late friend can still join."""
@@ -93,6 +112,14 @@ class Settings(BaseSettings):
     """Largest WebSocket frame accepted, in bytes (also enforced by Uvicorn before buffering)."""
     join_timeout_s: float = 15.0
     """How long a new connection may wait before sending ``join``."""
+
+    @property
+    def voice_key(self) -> str:
+        """Empty: this server has no voice. The bots' key only goes to where it is from."""
+        own = self.voice.api_key.get_secret_value()
+        if own or self.llm.base_url.rstrip("/") != self.voice.base_url.rstrip("/"):
+            return own
+        return self.llm.api_key.get_secret_value()
 
 
 @lru_cache

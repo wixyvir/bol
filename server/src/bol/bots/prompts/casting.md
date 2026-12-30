@@ -53,6 +53,7 @@ $earlier_stories
   character as "you", and naming this one. The two must agree on the facts, not on who is right.
 - traits: 3 to 5 short ones that change how they act.
 - speaking_style: one sentence precise enough to recognise them without their name.
+- voice: female or male, whichever fits the name and the character, for players who listen to them.
 - motive: one sentence, in the second person, on why their secret aim matters to them. Do not
   add new facts about where things or people are.
 - They all speak $language: pick names that are easy to say in it. Write every text in $language.
