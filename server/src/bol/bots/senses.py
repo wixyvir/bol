@@ -44,6 +44,8 @@ class Senses:
         self._close: set[str] = set()
         self._object_names = {o.id: o.description or o.id for o in room.scene.objects}
         self._places = {p.id: p for p in room.scene.places}
+        self._hidden: dict[str, tuple[float, float]] = {}
+        """Where the bot hid objects itself."""
 
     def look(self) -> list[Noticed]:
         """Update sightings and report what changed."""
@@ -97,6 +99,12 @@ class Senses:
             how = "picks up" if before is None else "is handed"
             return Noticed(f"{self.name_of(now)} {how} {what}.", object_id)
         return Noticed(f"{self.name_of(before or '')} puts down {what}.", object_id)
+
+    def hid(self, object_id: str) -> None:
+        """The bot just put an object down in its quiet spot."""
+        where = _flat(self._room.objects[object_id].position)
+        self._hidden[object_id] = where
+        self.objects[object_id] = Sighting(where, visible=True)
 
     # ------------------------------------------------------------------ lookups
 
@@ -163,6 +171,8 @@ class Senses:
                 where = f"{verb} {self.name_of(seen.held_by)}"
             else:
                 where = self._whereabouts(seen)
+                if object_id in self._hidden and seen.position == self._hidden[object_id]:
+                    where += ", where you hid it"
             lines.append(f"- {self._object_names[object_id]} ({object_id}): {where}")
         lines += ["", "Places:"]
         for place_id, place in self._places.items():

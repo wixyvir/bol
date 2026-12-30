@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from bol.llm.client import ToolCall
 
 HIDING_SPOT = "hiding_spot"
-"""Special ``move_to`` target: a quiet spot far from everyone the bot can see."""
+"""Special ``move_to`` target: a quiet spot away from everyone, the same one as
+long as it stays quiet."""
 
 
 class Action(BaseModel):
@@ -48,7 +49,7 @@ class MoveTo(Action):
     """Walk to an object, a place or a player."""
 
     target_id: str = Field(
-        description=f"An id from the lists, or '{HIDING_SPOT}' for a quiet spot away from everyone"
+        description=f"An id from the lists, or '{HIDING_SPOT}' for your quiet spot, away from all"
     )
 
 

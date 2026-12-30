@@ -11,7 +11,7 @@ import pytest
 
 from bol.bots import bot as bot_module
 from bol.bots.actions import InvalidActionError, Say, parse_action
-from bol.bots.body import Speak, Walk
+from bol.bots.body import Drop, Hide, Speak, Walk
 from bol.bots.bot import Bot
 from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.crew import BotCrew, BotService
@@ -516,11 +516,15 @@ def test_counter_goal_text_names_the_id() -> None:
     assert "place_well" in goal.text
 
 
+def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return abs(a[0] - b[0]) + abs(a[2] - b[2])
+
+
 def _near(player: Player) -> tuple[float, float]:
     return player.position[0], player.position[2]
 
 
-async def test_only_a_human_interrupts_a_summary() -> None:
+async def test_nothing_interrupts_a_summary() -> None:
     s = Stage()
     await s.start()
     memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
@@ -530,10 +534,100 @@ async def test_only_a_human_interrupts_a_summary() -> None:
     await s.run(0.2)
     s.bots[0]._notice(bot_module.Urgency.BOT_HEARD, "Pip hums.")  # pyright: ignore[reportPrivateUsage]
     await s.run(0.2)
-    assert len(s.llm.requests) == 1
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
-    assert [r.tags["trigger"] for r in s.llm.requests] == ["summary", "addressed"]
+    triggers = [r.tags["trigger"] for r in s.llm.requests]
+    assert triggers == ["summary", "bot_heard", "addressed"], "the bot thinks meanwhile"
+    assert "in English" in s.llm.requests[0].system
+    s.llm.replies.append(LLMReply(text="You counted lines."))
+    s.llm.hold.set()
+    await s.run(0.2)
+    assert memory.summary == "You counted lines."
+
+
+async def test_an_empty_summary_is_a_failure_and_tried_again_later() -> None:
+    s = Stage()
+    await s.start()
+    memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
+    for n in range(SUMMARIZE_ABOVE + 1):
+        memory.add(f"line {n}")
+    s.llm.replies.append(LLMReply())
+    await s.run(bot_module.SUMMARY_RETRY_S - 1)
+    assert len(s.llm.requests) == 1
+    assert "line 0\n" in memory.text(), "nothing is forgotten"
+    s.llm.replies.append(LLMReply(text="You counted lines."))
+    await s.run(2)
+    assert memory.summary == "You counted lines."
+
+
+# ---------------------------------------------------------------------- after the first playtests
+
+
+async def test_a_bot_is_reminded_of_its_lines_and_does_not_volunteer_them_again() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("say", text="Go and see the well."))
+    s.room.say(s.ana.id, "hi", None)
+    await s.run(20)
+    s.llm.will(call("say", text="Go and see the well!"), call("move_to", target_id="obj_lamp"))
+    s.bots[0]._notice(bot_module.Urgency.SAW, "A bird lands.")  # pyright: ignore[reportPrivateUsage]
+    await s.run(5)
+    assert '- "Go and see the well."' in s.llm.requests[-1].user.split("# Your last lines")[1]
+    assert s.said() == ["Go and see the well."]
+    assert s.bot.position != (1.5, 0, 3.5), "the rest of the plan stands"
+    s.llm.will(call("say", text="Go and see the well."))
+    s.room.say(s.ana.id, f"{s.bot.name}, what did you say?", None)
+    await s.run(1)
+    assert len(s.said()) == 2, "asked, it may repeat itself"
+
+
+async def test_a_bot_that_agrees_to_something_sets_off_soon() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(
+        call("say", text="Follow me!", replies=["Fine", "No"]),
+        call("move_to", target_id="obj_lamp"),
+    )
+    s.room.say(s.ana.id, "show me the lamp", None)
+    await s.run(1)
+    assert s.said() == ["Follow me!"]
+    assert s.bot.position == (1.5, 0, 3.5), "time to read"
+    await s.run(4)
+    assert s.bot.position != (1.5, 0, 3.5), "but not to reply"
+
+
+async def test_a_bot_finds_what_it_hid_and_lies_low() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.ana, 200, 200)
+    bot, body = s.bots[0], s.bots[0]._body  # pyright: ignore[reportPrivateUsage]
+    lamp = s.room.objects["obj_lamp"]
+    lamp.held_by = s.bot.id
+    body.do([Hide(), Drop()])
+    await s.run(15, until=lambda: lamp.held_by is None)
+    hidden = lamp.position
+    assert "where you hid it" in bot._senses.describe()  # pyright: ignore[reportPrivateUsage]
+    assert "you hid a lamp" in bot._memory.text().lower()  # pyright: ignore[reportPrivateUsage]
+
+    s.put(s.bot, 1.5, 1.5)
+    s.llm.requests.clear()
+    body.do([Hide()])
+    await s.run(15, until=lambda: body.describe() == "waiting")
+    assert _gap(s.bot.position, hidden) < 3, "the same spot"
+    here = s.bot.position
+    await s.run(10)
+    assert s.bot.position == here and body.busy
+
+    lamp.position = (1.5, 0, 1.5)
+    await s.run(0.3)
+    assert "where you hid it" not in bot._senses.describe()  # pyright: ignore[reportPrivateUsage]
+    s.put(s.ana, here[0], here[2])
+    await s.run(0.3)
+    body.do([Hide()])
+    await s.run(0.1)
+    assert body._spot != (here[0], here[2]), "found out: it needs another one"  # pyright: ignore[reportPrivateUsage]
 
 
 # ---------------------------------------------------------------------- review of milestone 3

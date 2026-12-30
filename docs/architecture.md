@@ -134,6 +134,14 @@ After the first playtest, bots were slowed down to human speed (`bots/floor.py`)
 leave time to read and reply, and wait for a player who is typing. `say` also takes `replies`, up to
 three answers the player can pick instead of typing.
 
+The call log of the first milestone 4 rounds led to these changes. A bot is shown its own last
+lines, and a line it volunteers is dropped when it is nearly the same as one of them. When it is
+spoken to, it is asked to do what it agrees to in the same answer, and then only leaves time to read
+before it sets off. `hiding_spot` stays the same place while nobody is near it, a bot lies low there
+for 15 seconds, and it knows which objects it hid. Memory is summed up in the room's language, beside
+the bot's other thoughts (so a bot can have a summary running next to its one thought), because a
+busy bot was always interrupted; a failed or empty summary is tried again after 30 seconds.
+
 **LLM scheduler**
 
 - One shared async client, a concurrency limit (start at about 5 parallel calls), timeouts and retry with backoff.

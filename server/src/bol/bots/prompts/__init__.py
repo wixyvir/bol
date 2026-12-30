@@ -151,5 +151,5 @@ def casting_prompt(
     )
 
 
-def summary_prompt(name: str) -> str:
-    return _template("summary.md").substitute(name=name)
+def summary_prompt(name: str, language: Language) -> str:
+    return _template("summary.md").substitute(name=name, language=_LANGUAGES[language])

@@ -189,7 +189,7 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
   for a searcher who left before it can end without them. If the player you were looking for
   leaves, you get a new goal.
 - When the host starts, goals are dealt and one model call invents a story from the context, then
-  characters who each have a part in it and a tie to another; then the bots join and the timer
+  characters who each have a part in it and a tie to another, which both know about; then the bots join and the timer
   starts. Each guards a secret: something a human is looking for, a decoy, or
   an aim of its own. They are never told what players look for.
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
@@ -200,6 +200,8 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
   after 30 seconds. A bot that talks to you stays put, with time for you to read and reply.
 - Bots suggest up to 3 replies with what they say. They come from the same model call and only go
   to the player concerned.
+- Bots avoid repeating their last lines, do what they agree to (follow, lead the way, hand over an
+  object), and have one quiet spot where they hide things, until somebody comes near it.
 - Bots see 15 m and remember where they last saw things; they know where objects lie at the start.
   They walk slower than players, and must put an object down after 45 seconds, since
   nobody can take it from them.

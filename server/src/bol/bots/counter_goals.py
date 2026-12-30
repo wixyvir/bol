@@ -42,7 +42,8 @@ def _counter(goal: Goal) -> CounterGoal:
                 "hide_object",
                 goal.target_id,
                 f"You want {what} ({goal.target_id}) for yourself. Keep it hidden: carry it off "
-                "to where nobody looks, drop it there, and do not tell people where it is.",
+                "to where nobody looks, drop it there, and do not tell people where it is. Then "
+                "leave it alone: going back to check shows everyone the way.",
             )
         case "place":
             return CounterGoal(
