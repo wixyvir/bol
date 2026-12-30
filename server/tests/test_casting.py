@@ -177,6 +177,31 @@ async def test_a_useless_cast_is_logged_as_a_failure(tmp_path: Path) -> None:
     assert "[]" in rows[0][1], "what it answered is there to look into"
 
 
+async def test_a_model_that_reasons_at_length_has_room_left_to_answer(tmp_path: Path) -> None:
+    class Rambling(ScriptedLLM):
+        async def complete(self, request: LLMRequest) -> LLMReply:
+            self.castings.append(request)
+            return LLMReply(reasoning="Let me think...", cut_short=True)
+
+    llm = Rambling()
+    path = tmp_path / "calls.sqlite"
+    scheduler = LLMScheduler(llm, 1, 5, CallLog(path))
+    await invent_cast(scheduler, SECRETS, GameSettings(), RoomTheme(), "", random.Random(1))
+    await scheduler.aclose()
+    # Two casts of 3 failed at 3150 tokens, all spent on reasoning.
+    assert (llm.castings[0].max_tokens or 0) >= 2 * 3150
+    with sqlite3.connect(path) as db:
+        status = db.execute("SELECT status FROM llm_calls").fetchone()[0]
+    assert status == "the answer was cut short before the cast"
+
+
+async def test_the_model_is_not_sent_looking_for_a_setting_nobody_gave() -> None:
+    bare = (await invent(None))[2].castings[0].system
+    given = (await invent(None, theme=RoomTheme("en", "A port.")))[2].castings[0].system
+    assert "the place you invent" in bare and "the setting given above" not in bare
+    assert "the setting given above" in given
+
+
 async def test_without_a_context_random_words_start_the_story() -> None:
     prompts = {(await invent(None))[2].castings[0].system for _ in range(2)}
     assert len(prompts) == 1, "drawn from the room's own dice"

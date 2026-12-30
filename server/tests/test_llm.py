@@ -238,3 +238,12 @@ async def test_client_reports_failures_as_llm_errors() -> None:
 @pytest.mark.parametrize("content", [None, 3, [], ["x"], [{"type": "image"}]])
 def test_unexpected_content_is_empty(content: object) -> None:
     assert split_content(content) == ("", "")
+
+
+async def test_an_answer_that_ran_out_of_room_says_so() -> None:
+    for reason in ("length", "tool_calls"):
+        body = completion({"role": "assistant", "content": "Well"})
+        body["choices"][0]["finish_reason"] = reason
+        llm = openai_llm(lambda _, body=body: httpx2.Response(200, json=body))
+        reply = await llm.complete(LLMRequest("s", "u"))
+        assert reply.cut_short is (reason == "length")

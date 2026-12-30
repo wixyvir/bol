@@ -32,8 +32,10 @@ log = logging.getLogger(__name__)
 TOOL_NAME = "cast"
 Honesty = Literal["honest", "evasive", "deceitful"]
 
-TOKENS_BASE = 1800
-TOKENS_PER_CHARACTER = 450
+TOKENS_BASE = 6000
+TOKENS_PER_CHARACTER = 900
+"""Far more than a cast takes: the model reasons first, at times drafting all of it, and with no
+room left for the answer the whole wait was for nothing. The timeout is what bounds the wait."""
 MAX_SETTING_CHARS = 300
 MAX_STORY_CHARS = 1000
 MAX_TIES_TOLD = 2
@@ -146,7 +148,7 @@ async def invent_cast(
     rng: random.Random,
     avoid: Collection[str] = (),
     earlier_stories: Collection[str] = (),
-    timeout_s: float = 60.0,
+    timeout_s: float = 120.0,
     tags: Mapping[str, str] | None = None,
 ) -> Cast:
     """A character for each secret. ``avoid`` lists earlier characters, as "name, role"."""
@@ -230,7 +232,8 @@ def _read(reply: LLMReply, count: int) -> tuple[str, dict[int, Personality], dic
     left out, not the whole cast."""
     call = next((c for c in reply.tool_calls if c.name == TOOL_NAME), None)
     if call is None:
-        raise LLMError("the answer contains no cast")
+        why = "was cut short before the cast" if reply.cut_short else "contains no cast"
+        raise LLMError(f"the answer {why}")
     try:
         arguments: Any = json.loads(call.arguments)
     except ValueError as e:
