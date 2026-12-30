@@ -11,14 +11,16 @@ import pytest
 
 from bol.bots import bot as bot_module
 from bol.bots.actions import InvalidActionError, Say, parse_action
-from bol.bots.body import Speak, Walk
+from bol.bots.body import Drop, Hide, Speak, Walk
 from bol.bots.bot import Bot
 from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.crew import BotCrew, BotService
 from bol.bots.memory import KEEP_RECENT, SUMMARIZE_ABOVE, Memory
 from bol.bots.personality import pick_personalities, written_personalities
+from bol.bots.prompts import lost_thread
 from bol.game.goals import Goal
 from bol.game.room import GameRules, MovementRules, Player, Room
+from bol.game.settings import GameSettings
 from bol.game.state import RoundState
 from bol.llm.client import LLMError, LLMReply, LLMRequest, ToolCall
 from bol.llm.scheduler import LLMScheduler
@@ -41,11 +43,22 @@ class ScriptedLLM:
         self.requests: list[LLMRequest] = []
         self.replies: list[LLMReply | LLMError] = []
         self.hold: asyncio.Event | None = None
+        self.castings: list[LLMRequest] = []
+        self.cast: ToolCall | None = None
+        """Without one, written characters play."""
+        self.hold_casting: asyncio.Event | None = None
 
     def will(self, *calls: ToolCall) -> None:
         self.replies.append(LLMReply(tool_calls=calls))
 
     async def complete(self, request: LLMRequest) -> LLMReply:
+        if request.tags.get("trigger") == "casting":
+            self.castings.append(request)
+            if self.hold_casting is not None:
+                await self.hold_casting.wait()
+            if self.cast is None:
+                raise LLMError("no cast today")
+            return LLMReply(tool_calls=(self.cast,))
         self.requests.append(request)
         if self.hold is not None:
             await self.hold.wait()
@@ -73,16 +86,19 @@ class Stage:
             clock=self.clock,
             game=GameRules(chat_radius=12),
             rng=random.Random(3),
+            settings=GameSettings(bot_count=bots),
         )
         service = BotService(
-            LLMScheduler(self.llm, 5, 30), scene, "A test floor.", bots, 20, debug=debug, pace=pace
+            LLMScheduler(self.llm, 5, 30), scene, "A test floor.", 20, debug=debug, pace=pace
         )
         service.attach(self.room)
         self.out = FakeOutbox()
         self.ana = self.room.join("Ana", self.out)
 
-    def start(self) -> None:
+    async def start(self) -> None:
         assert self.room.start_round(self.ana.id)
+        while self.room.state is RoundState.GENERATING:  # noqa: ASYNC110
+            await asyncio.sleep(0)
         for bot in self.bots:
             bot._idle_at = float("inf")  # pyright: ignore[reportPrivateUsage]
         self.put(self.ana, 1.5, 1.5)
@@ -118,7 +134,7 @@ class Stage:
 async def test_bots_join_when_the_round_starts_and_a_new_cast_plays_the_next_one() -> None:
     s = Stage(bots=3)
     assert s.room.humans == [s.ana] and len(s.room) == 1
-    s.start()
+    await s.start()
     joined = [m.player for m in s.out.of_type(PlayerJoinedMsg)]
     assert [p.kind for p in joined] == ["bot"] * 3
     assert not any(p.is_host for p in joined)
@@ -129,7 +145,7 @@ async def test_bots_join_when_the_round_starts_and_a_new_cast_plays_the_next_one
     s.clock.advance(s.room.round.duration_s)
     s.room.step()
     assert s.room.state is RoundState.ENDED
-    s.start()
+    await s.start()
     left = {m.player_id for m in s.out.of_type(PlayerLeftMsg)}
     assert left == {p.id for p in joined}
     assert len(s.room) == 4
@@ -137,7 +153,7 @@ async def test_bots_join_when_the_round_starts_and_a_new_cast_plays_the_next_one
 
 async def test_bots_take_no_human_seat_and_do_not_keep_a_room_alive() -> None:
     s = Stage(bots=3)
-    s.start()
+    await s.start()
     ben = s.room.join("Ben", FakeOutbox())
     s.room.leave(s.ana.id)
     assert s.room.host_id == ben.id
@@ -155,7 +171,7 @@ async def test_a_bot_can_be_drawn_as_a_target_and_found() -> None:
     s = Stage(bots=2)  # with Ana, the three players that "find a player" goals need
     for seed in range(50):
         s.room.rng.seed(seed)
-        s.start()
+        await s.start()
         if s.room.round.goals[s.ana.id].kind == "player":
             break
         s.clock.advance(s.room.round.duration_s)
@@ -175,7 +191,7 @@ async def test_a_bot_can_be_drawn_as_a_target_and_found() -> None:
 
 async def test_a_plan_is_carried_out_in_order_and_reported() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 5.5, 2.5)
     s.llm.will(call("pick_up", object_id="obj_lamp"), call("move_to", target_id="place_well"),
                call("drop"))  # fmt: skip
@@ -193,7 +209,7 @@ async def test_a_plan_is_carried_out_in_order_and_reported() -> None:
 
 async def test_walking_stays_on_walkable_ground_at_walking_speed() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 5.5, 6.5)
     s.llm.will(call("move_to", target_id="obj_lamp"))
     s.room.say(s.ana.id, s.bot.name, None)
@@ -207,7 +223,7 @@ async def test_walking_stays_on_walkable_ground_at_walking_speed() -> None:
 
 async def test_what_the_model_invents_is_ignored() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.llm.will(
         call("fly"),
         call("pick_up", object_id="obj_dragon"),
@@ -223,7 +239,7 @@ async def test_what_the_model_invents_is_ignored() -> None:
 
 async def test_a_bot_puts_down_what_it_carried_for_too_long() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     lamp = s.room.objects["obj_lamp"]
     lamp.held_by = s.bot.id
     await s.run(19)
@@ -238,7 +254,7 @@ async def test_a_bot_puts_down_what_it_carried_for_too_long() -> None:
 
 async def test_a_hidden_object_is_hidden_from_bots_too() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 8.5, 1.5)
     await s.run(0.3)
     senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
@@ -256,7 +272,7 @@ async def test_a_hidden_object_is_hidden_from_bots_too() -> None:
 
 async def test_a_human_stops_the_bot_and_gets_an_answer() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 4.5)
     s.llm.will(call("move_to", target_id="obj_lamp"))
     s.room.say(s.ana.id, "hi", None)  # right in front of the bot: no name needed
@@ -286,7 +302,7 @@ async def test_a_human_stops_the_bot_and_gets_an_answer() -> None:
 
 async def test_a_human_preempts_a_thought_and_nothing_heard_is_lost() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 3.5)
     s.llm.hold = asyncio.Event()
     s.room.say(s.ana.id, "first question", None)
@@ -304,7 +320,7 @@ async def test_a_human_preempts_a_thought_and_nothing_heard_is_lost() -> None:
 
 async def test_who_is_addressed() -> None:
     s = Stage(bots=2)
-    s.start()
+    await s.start()
     near, far = s.bots
     s.put(near.player, 1.5, 3.5)
     s.put(far.player, 1.5, 8.5)
@@ -323,7 +339,7 @@ async def test_who_is_addressed() -> None:
 
 async def test_bots_do_not_talk_to_each_other_forever() -> None:
     s = Stage(bots=2)
-    s.start()
+    await s.start()
     a, b = s.bots
     s.put(a.player, 1.5, 3.5)
     s.put(b.player, 3.5, 3.5)
@@ -342,11 +358,11 @@ async def test_bots_do_not_talk_to_each_other_forever() -> None:
 
 async def test_a_failing_model_is_covered_up_and_not_hammered() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.llm.replies = [LLMError("down")] * 100
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
-    assert s.said() == [bot_module.LOST_THREAD]
+    assert s.said() == [lost_thread("en")]
     s.llm.requests.clear()
     await s.run(120)
     assert 1 <= len(s.llm.requests) <= 6
@@ -354,7 +370,7 @@ async def test_a_failing_model_is_covered_up_and_not_hammered() -> None:
 
 async def test_the_round_end_cancels_thoughts() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.llm.hold = asyncio.Event()
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
@@ -369,7 +385,7 @@ async def test_the_round_end_cancels_thoughts() -> None:
 
 async def test_long_memories_are_summarized() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
     for n in range(SUMMARIZE_ABOVE + 1):
         memory.add(f"line {n}")
@@ -405,7 +421,7 @@ async def test_prompts_do_not_depend_on_who_looks_for_what(
             return dict(sorted(goals.items(), key=lambda g: g[1].target_id))
 
         monkeypatch.setattr("bol.game.room.assign_goals", deal)  # before secrets are dealt
-        s.start()
+        await s.start()
         s.put(s.room.players[ben_id], 3.5, 1.5)
         s.room.say(s.ana.id, f"hi {', '.join(b.player.name for b in s.bots)}", None)
         await s.run(1)
@@ -447,13 +463,15 @@ def test_more_bots_than_things_to_guard() -> None:
     found = assign_counter_goals(list(names), [WELL], names, game_scene(), random.Random(1))
     assert len(found) == 10
     kinds = [g.kind for g in found.values()]
-    assert kinds.count("avoid_strangers") == 7
+    assert kinds.count("hide_object") + kinds.count("mislead_place") == 3
+    own = [k for k in kinds if k not in ("hide_object", "mislead_place")]
+    assert max(own.count(k) for k in own) == 2, "as varied as it can be"
 
 
 async def test_debug_messages_only_when_enabled() -> None:
     for debug in (False, True):
         s = Stage(debug=debug)
-        s.start()
+        await s.start()
         s.llm.will(call("say", text="Hm.", thought="Ana is suspicious"))
         s.room.say(s.ana.id, f"hello {s.bot.name}", None)
         await s.run(1)
@@ -498,13 +516,17 @@ def test_counter_goal_text_names_the_id() -> None:
     assert "place_well" in goal.text
 
 
+def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return abs(a[0] - b[0]) + abs(a[2] - b[2])
+
+
 def _near(player: Player) -> tuple[float, float]:
     return player.position[0], player.position[2]
 
 
-async def test_only_a_human_interrupts_a_summary() -> None:
+async def test_nothing_interrupts_a_summary() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
     for n in range(SUMMARIZE_ABOVE + 1):
         memory.add(f"line {n}")
@@ -512,10 +534,100 @@ async def test_only_a_human_interrupts_a_summary() -> None:
     await s.run(0.2)
     s.bots[0]._notice(bot_module.Urgency.BOT_HEARD, "Pip hums.")  # pyright: ignore[reportPrivateUsage]
     await s.run(0.2)
-    assert len(s.llm.requests) == 1
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
-    assert [r.tags["trigger"] for r in s.llm.requests] == ["summary", "addressed"]
+    triggers = [r.tags["trigger"] for r in s.llm.requests]
+    assert triggers == ["summary", "bot_heard", "addressed"], "the bot thinks meanwhile"
+    assert "in English" in s.llm.requests[0].system
+    s.llm.replies.append(LLMReply(text="You counted lines."))
+    s.llm.hold.set()
+    await s.run(0.2)
+    assert memory.summary == "You counted lines."
+
+
+async def test_an_empty_summary_is_a_failure_and_tried_again_later() -> None:
+    s = Stage()
+    await s.start()
+    memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
+    for n in range(SUMMARIZE_ABOVE + 1):
+        memory.add(f"line {n}")
+    s.llm.replies.append(LLMReply())
+    await s.run(bot_module.SUMMARY_RETRY_S - 1)
+    assert len(s.llm.requests) == 1
+    assert "line 0\n" in memory.text(), "nothing is forgotten"
+    s.llm.replies.append(LLMReply(text="You counted lines."))
+    await s.run(2)
+    assert memory.summary == "You counted lines."
+
+
+# ---------------------------------------------------------------------- after the first playtests
+
+
+async def test_a_bot_is_reminded_of_its_lines_and_does_not_volunteer_them_again() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("say", text="Go and see the well."))
+    s.room.say(s.ana.id, "hi", None)
+    await s.run(20)
+    s.llm.will(call("say", text="Go and see the well!"), call("move_to", target_id="obj_lamp"))
+    s.bots[0]._notice(bot_module.Urgency.SAW, "A bird lands.")  # pyright: ignore[reportPrivateUsage]
+    await s.run(5)
+    assert '- "Go and see the well."' in s.llm.requests[-1].user.split("# Your last lines")[1]
+    assert s.said() == ["Go and see the well."]
+    assert s.bot.position != (1.5, 0, 3.5), "the rest of the plan stands"
+    s.llm.will(call("say", text="Go and see the well."))
+    s.room.say(s.ana.id, f"{s.bot.name}, what did you say?", None)
+    await s.run(1)
+    assert len(s.said()) == 2, "asked, it may repeat itself"
+
+
+async def test_a_bot_that_agrees_to_something_sets_off_soon() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(
+        call("say", text="Follow me!", replies=["Fine", "No"]),
+        call("move_to", target_id="obj_lamp"),
+    )
+    s.room.say(s.ana.id, "show me the lamp", None)
+    await s.run(1)
+    assert s.said() == ["Follow me!"]
+    assert s.bot.position == (1.5, 0, 3.5), "time to read"
+    await s.run(4)
+    assert s.bot.position != (1.5, 0, 3.5), "but not to reply"
+
+
+async def test_a_bot_finds_what_it_hid_and_lies_low() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.ana, 200, 200)
+    bot, body = s.bots[0], s.bots[0]._body  # pyright: ignore[reportPrivateUsage]
+    lamp = s.room.objects["obj_lamp"]
+    lamp.held_by = s.bot.id
+    body.do([Hide(), Drop()])
+    await s.run(15, until=lambda: lamp.held_by is None)
+    hidden = lamp.position
+    assert "where you hid it" in bot._senses.describe()  # pyright: ignore[reportPrivateUsage]
+    assert "you hid a lamp" in bot._memory.text().lower()  # pyright: ignore[reportPrivateUsage]
+
+    s.put(s.bot, 1.5, 1.5)
+    s.llm.requests.clear()
+    body.do([Hide()])
+    await s.run(15, until=lambda: body.describe() == "waiting")
+    assert _gap(s.bot.position, hidden) < 3, "the same spot"
+    here = s.bot.position
+    await s.run(10)
+    assert s.bot.position == here and body.busy
+
+    lamp.position = (1.5, 0, 1.5)
+    await s.run(0.3)
+    assert "where you hid it" not in bot._senses.describe()  # pyright: ignore[reportPrivateUsage]
+    s.put(s.ana, here[0], here[2])
+    await s.run(0.3)
+    body.do([Hide()])
+    await s.run(0.1)
+    assert body._spot != (here[0], here[2]), "found out: it needs another one"  # pyright: ignore[reportPrivateUsage]
 
 
 # ---------------------------------------------------------------------- review of milestone 3
@@ -523,7 +635,7 @@ async def test_only_a_human_interrupts_a_summary() -> None:
 
 async def test_an_answer_that_arrives_with_a_new_question_is_dropped() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 3.5)
     s.llm.hold = asyncio.Event()
     s.room.say(s.ana.id, "first", None)
@@ -542,7 +654,7 @@ async def test_an_answer_that_arrives_with_a_new_question_is_dropped() -> None:
 
 async def test_overheard_humans_go_before_bots_and_summaries() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 8.5)  # out of conversation distance, within earshot
     memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
     for n in range(SUMMARIZE_ABOVE + 1):
@@ -557,7 +669,7 @@ async def test_overheard_humans_go_before_bots_and_summaries() -> None:
 
 async def test_a_human_repeating_a_question_does_not_hammer_a_failing_model() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 3.5)
     s.llm.replies = [LLMError("down")] * 3
     for _ in range(9):
@@ -572,16 +684,16 @@ async def test_a_human_repeating_a_question_does_not_hammer_a_failing_model() ->
 
 async def test_an_answer_without_a_tool_call_is_a_failure() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.llm.replies = [LLMReply(text="I would say hello.")]
     s.room.say(s.ana.id, f"hello {s.bot.name}", None)
     await s.run(0.2)
-    assert s.said() == [bot_module.LOST_THREAD]
+    assert s.said() == [lost_thread("en")]
 
 
 async def test_speech_keeps_its_place_in_the_plan() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 5.5, 2.5)
     s.llm.will(
         call("say", text="Watch me."),
@@ -600,7 +712,7 @@ async def test_speech_keeps_its_place_in_the_plan() -> None:
 @pytest.mark.parametrize("step", ["wait", "follow"])
 async def test_a_conversation_does_not_use_up_a_timed_step(step: str) -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 3.0)
     s.llm.will(call("wait", seconds=30) if step == "wait" else call("follow", player_id="Ana"))
     s.room.say(s.ana.id, "stay with me", None)
@@ -619,7 +731,7 @@ async def test_a_conversation_does_not_use_up_a_timed_step(step: str) -> None:
 
 async def test_players_never_seen_have_no_known_position() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
     s.put(s.bot, 200, 200)
     ben = s.room.join("Ben", FakeOutbox())
@@ -638,7 +750,7 @@ async def test_players_never_seen_have_no_known_position() -> None:
 
 async def test_names_shared_between_players_and_things() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.ana.name = "the well"
     cy = s.room.join("a lamp", FakeOutbox())
     senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
@@ -662,7 +774,7 @@ def wants_to_say(bot: Bot, text: str, to: str | None = None) -> None:
 
 async def test_bots_take_turns_and_leave_time_to_read_and_answer() -> None:
     s = Stage(bots=3)
-    s.start()
+    await s.start()
     for n, bot in enumerate(s.bots):
         s.put(bot.player, 1.5 + n, 3.5)
         wants_to_say(bot, "Do you want to see something?", s.ana.id)
@@ -678,7 +790,7 @@ async def test_bots_take_turns_and_leave_time_to_read_and_answer() -> None:
 
 async def test_answering_one_bot_keeps_the_others_waiting() -> None:
     s = Stage(bots=2)
-    s.start()
+    await s.start()
     a, b = s.bots
     s.put(a.player, 1.5, 3.5)
     s.put(b.player, 3.5, 3.5)
@@ -696,9 +808,107 @@ async def test_answering_one_bot_keeps_the_others_waiting() -> None:
     assert chats(s)[-1] == (a.player.name, "Hello Ana."), "a does not queue behind b"
 
 
+async def two_pairs() -> tuple[Stage, Player]:
+    """Ana and Ben side by side, each with a bot in front of them, everyone in earshot."""
+    s = Stage(bots=2)
+    await s.start()
+    ben = s.room.join("Ben", FakeOutbox())
+    s.put(ben, 3.5, 1.5)
+    s.put(s.bots[0].player, 1.5, 3.5)
+    s.put(s.bots[1].player, 3.5, 3.5)
+    for bot in s.bots:  # only think when asked, or they use up the scripted replies
+        bot._next_thought = float("inf")  # pyright: ignore[reportPrivateUsage]
+    return s, ben
+
+
+async def test_two_humans_each_get_their_answer() -> None:
+    s, ben = await two_pairs()
+    a, b = s.bots
+    s.llm.will(call("say", text="Hello Ana."))
+    s.llm.will(call("say", text="Hello Ben."))
+    s.room.say(s.ana.id, "hi", a.player.id)
+    s.room.say(ben.id, "hi", b.player.id)
+    await s.run(1)
+    said = [(n, t) for n, t in chats(s) if n != "Ben"]
+    assert sorted(said) == sorted([(a.player.name, "Hello Ana."), (b.player.name, "Hello Ben.")]), (
+        "one conversation does not silence the other"
+    )
+
+
+async def test_one_human_asking_two_bots_hears_both_in_turn() -> None:
+    s = Stage(bots=2)
+    await s.start()
+    for n, bot in enumerate(s.bots):
+        s.put(bot.player, 1.5 + n, 3.5)
+        s.llm.will(call("say", text="Here I am.", replies=["Good", "Bad"]))
+    for bot in s.bots:
+        s.room.say(s.ana.id, "where are you?", bot.player.id)
+    await s.run(1)
+    assert len(chats(s)) == 1, "time to read the first one"
+    await s.run(6)
+    assert {n for n, _ in chats(s)} == {b.player.name for b in s.bots}
+
+
+async def test_an_answer_is_never_dropped() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("say", text="Over there."))
+    s.room.say(s.ana.id, "where is it?", s.bot.id)
+    for _ in range(29):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(1)
+    assert s.said() == []
+    for _ in range(3):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(1)
+    assert s.said() == ["Over there."]
+
+
+async def test_an_answer_survives_someone_else_asking() -> None:
+    s, ben = await two_pairs()
+    bot = s.bots[0]
+    s.room.set_typing(s.ana.id, True)
+    s.llm.will(call("say", text="Hello Ana."))
+    s.llm.will(call("say", text="Hello Ben."), call("move_to", target_id="obj_lamp"))
+    s.room.say(s.ana.id, "hi", bot.player.id)
+    s.room.set_typing(s.ana.id, True)  # more to say: the answer waits
+    await s.run(1)
+    s.room.say(ben.id, "hi", bot.player.id)
+    await s.run(1)
+    s.room.set_typing(s.ana.id, False)
+    await s.run(10)
+    texts = [t for n, t in chats(s) if n != "Ben"]
+    assert sorted(texts) == ["Hello Ana.", "Hello Ben."]
+
+
+async def test_an_answer_comes_before_the_moves_it_was_planned_after() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("pick_up", object_id="obj_lamp"), call("say", text="I will fetch it."))
+    s.room.say(s.ana.id, "a lamp, please", s.bot.id)
+    await s.run(0.5)
+    assert s.said() == ["I will fetch it."]
+
+
+async def test_whoever_was_answered_is_free_for_other_bots() -> None:
+    s, ben = await two_pairs()
+    a, b = s.bots
+    s.llm.hold = asyncio.Event()
+    s.room.say(s.ana.id, "hi", a.player.id)
+    s.room.say(ben.id, "hi", a.player.id)
+    s.llm.will(call("say", text="Hello both.", to=ben.id))
+    s.llm.hold.set()
+    await s.run(1)
+    wants_to_say(b, "Ana, look!", s.ana.id)
+    await s.run(8)
+    assert chats(s)[-1] == (b.player.name, "Ana, look!")
+
+
 async def test_a_line_nobody_had_time_for_is_dropped() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     wants_to_say(s.bots[0], "Lovely evening.")
     for _ in range(40):
         s.room.set_typing(s.ana.id, True)
@@ -711,7 +921,7 @@ async def test_a_line_nobody_had_time_for_is_dropped() -> None:
 
 async def test_a_bot_waits_while_a_human_types_to_it() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     s.put(s.bot, 1.5, 3.5)
     s.bots[0]._body.do([Walk("obj_lamp")])  # pyright: ignore[reportPrivateUsage]
     s.room.set_typing(s.ana.id, True)
@@ -727,7 +937,7 @@ async def test_a_bot_waits_while_a_human_types_to_it() -> None:
 
 async def test_humans_far_apart_do_not_hold_each_others_bots() -> None:
     s = Stage(bots=2)
-    s.start()
+    await s.start()
     far = FakeOutbox()
     ben = s.room.join("Ben", far)
     a, b = s.bots
@@ -744,7 +954,7 @@ async def test_humans_far_apart_do_not_hold_each_others_bots() -> None:
 
 async def test_only_the_addressee_gets_suggested_replies() -> None:
     s = Stage()
-    s.start()
+    await s.start()
     near = FakeOutbox()
     s.put(s.room.join("Ben", near), 2.5, 1.5)
     s.put(s.bot, 1.5, 3.5)
@@ -766,7 +976,7 @@ def test_malformed_suggestions_do_not_cost_the_line() -> None:
 async def test_pace_stretches_pauses() -> None:
     async def second_line_after(pace: float) -> float:
         s = Stage(pace=pace)
-        s.start()
+        await s.start()
         for text in ("Second.", "First."):
             wants_to_say(s.bots[0], text)
         await s.run(0.1)

@@ -7,16 +7,17 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v4. Generated, do not edit.
+ * BOL WebSocket protocol v5. Generated, do not edit.
  */
 export interface Protocol {
-  client: JoinMsg | MoveMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg;
+  client: JoinMsg | MoveMsg | ConfigureMsg | StartMsg | InteractMsg | DropMsg | SayMsg | TypingMsg;
   server:
     | WelcomeMsg
     | PlayerJoinedMsg
     | PlayerLeftMsg
     | SnapshotMsg
     | CorrectionMsg
+    | SettingsMsg
     | RoundMsg
     | GoalMsg
     | InteractionMsg
@@ -61,6 +62,21 @@ export interface MoveMsg {
    * Monotonic counter, echoed back in corrections
    */
   seq: number;
+}
+/**
+ * The host sets up the next round, any time none is running.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "ConfigureMsg".
+ */
+export interface ConfigureMsg {
+  type: "configure";
+  tones: ("fun" | "scary" | "mysterious" | "absurd" | "dramatic" | "romantic" | "melancholic" | "violent")[];
+  bot_count: number;
+  /**
+   * Ideas for characters; the others are invented
+   */
+  characters: string[];
 }
 /**
  * The host starts a round, from the lobby or again after the podium.
@@ -243,6 +259,33 @@ export interface CorrectionMsg {
   reason: "too_fast" | "not_walkable" | "respawn";
 }
 /**
+ * What the room and its next round are about, sent on joining and on every change.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "SettingsMsg".
+ */
+export interface SettingsMsg {
+  type: "settings";
+  /**
+   * What the bots speak
+   */
+  language: "en" | "fr" | "es" | "de" | "it" | "pt" | "nl";
+  /**
+   * The story of the room; empty for none
+   */
+  context: string;
+  tones: ("fun" | "scary" | "mysterious" | "absurd" | "dramatic" | "romantic" | "melancholic" | "violent")[];
+  bot_count: number;
+  /**
+   * 0 when this server has no bots
+   */
+  max_bots: number;
+  /**
+   * The host's ideas. Empty for everyone else
+   */
+  characters: string[];
+}
+/**
  * Round state, sent on joining and on every change.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -391,6 +434,7 @@ export interface ErrorMsg {
     | "not_host"
     | "round_running"
     | "no_goals"
-    | "rate_limited";
+    | "rate_limited"
+    | "no_new_characters";
   message: string;
 }

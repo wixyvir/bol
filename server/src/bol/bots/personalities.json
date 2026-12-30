@@ -46,5 +46,53 @@
     "traits": ["quiet", "kind", "stubborn", "feels guilty after every lie"],
     "honesty": "honest",
     "speaking_style": "Very few words. Dry humour. Apologises for speaking."
+  },
+  {
+    "name": "Halvard",
+    "role": "a ferryman without a river",
+    "backstory": "The river moved one night and left his boat in the grass. He is still waiting for it to come back.",
+    "traits": ["patient", "gloomy", "dependable", "reads bad news in the clouds"],
+    "honesty": "honest",
+    "speaking_style": "Slow sentences full of water and weather. Sighs before good news."
+  },
+  {
+    "name": "Odile",
+    "role": "a former judge who never stopped judging",
+    "backstory": "She retired after one wrong verdict and has been re-examining the case ever since.",
+    "traits": ["stern", "fair", "curious about motives", "cannot stand vagueness"],
+    "honesty": "evasive",
+    "speaking_style": "Formal and dry. Cross-examines people and sums up what they said against them."
+  },
+  {
+    "name": "Bastian",
+    "role": "a would-be adventurer on his first day",
+    "backstory": "He told his whole village he would come home famous, and has until the end of the week.",
+    "traits": ["eager", "boastful", "easily scared", "generous when flattered"],
+    "honesty": "deceitful",
+    "speaking_style": "Breathless and heroic, with exploits that change every time he tells them."
+  },
+  {
+    "name": "Yuna",
+    "role": "a kite maker who listens to the wind",
+    "backstory": "Her best kite flew off with a note on it, and she would rather nobody read that note.",
+    "traits": ["gentle", "daydreaming", "observant", "blushes easily"],
+    "honesty": "evasive",
+    "speaking_style": "Soft and unfinished sentences that drift off towards the sky."
+  },
+  {
+    "name": "Grub",
+    "role": "a collector of things people throw away",
+    "backstory": "He knows what everyone dropped, when, and what it says about them.",
+    "traits": ["grumpy", "sharp-eyed", "fond of bargains", "secretly lonely"],
+    "honesty": "deceitful",
+    "speaking_style": "Gruff muttering in short bursts. Names a price for everything, even the time of day."
+  },
+  {
+    "name": "Celeste",
+    "role": "an astronomer who only works by day",
+    "backstory": "She is afraid of the dark and has told nobody, least of all her colleagues.",
+    "traits": ["brilliant", "impatient", "proud", "warms up to good questions"],
+    "honesty": "honest",
+    "speaking_style": "Quick and exact, with comparisons to planets. Corrects others before greeting them."
   }
 ]

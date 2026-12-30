@@ -38,14 +38,18 @@ class Round:
     def playing(self) -> bool:
         return self.state is RoundState.PLAYING
 
-    def start(self, goals: Mapping[str, Goal], names: Mapping[str, str], now: float) -> None:
-        self.state = RoundState.PLAYING
-        self.started_at = now
+    def prepare(self, goals: Mapping[str, Goal], names: Mapping[str, str]) -> None:
+        """Goals are dealt, but nobody plays yet."""
+        self.state = RoundState.GENERATING
         self.end_reason = None
         self.goals = dict(goals)
         self.names = {player_id: names[player_id] for player_id in goals}
         self.finishers = []
         self._left_at = {}
+
+    def play(self, now: float) -> None:
+        self.state = RoundState.PLAYING
+        self.started_at = now
 
     def remaining_s(self, now: float) -> float | None:
         if not self.playing:

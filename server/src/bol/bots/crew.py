@@ -1,22 +1,30 @@
 """The bots of one room, and what all rooms' bots share."""
 
+import asyncio
 import logging
 import random
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Sequence
 
 from bol.bots.bot import Bot
-from bol.bots.counter_goals import assign_counter_goals
+from bol.bots.casting import Cast, invent_cast
+from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.floor import Floor
 from bol.bots.personality import pick_personalities
 from bol.game.goals import Goal
 from bol.game.room import Room
+from bol.game.settings import MAX_BOTS
 from bol.llm.scheduler import LLMScheduler
+from bol.net.protocol import ErrorMsg
 from bol.world.navigation import Navigator
 from bol.world.scene import SceneManifest
 
 log = logging.getLogger(__name__)
 
 DEBUG_EVERY_S = 0.5
+MAX_EARLIER = 30
+MAX_STORIES = 3
+CALM_CROWD = 4
+"""With more bots than this, each one takes its own initiatives less often."""
 
 
 class BotService:
@@ -27,18 +35,18 @@ class BotService:
         scheduler: LLMScheduler,
         scene: SceneManifest,
         scene_description: str,
-        count: int,
         carry_limit_s: float = 45.0,
         debug: bool = False,
         pace: float = 1.0,
+        casting_timeout_s: float = 60.0,
     ) -> None:
         self.scheduler = scheduler
         self.navigator = Navigator(scene)
         self.scene_description = scene_description
-        self.count = count
         self.carry_limit_s = carry_limit_s
         self.debug = debug
         self.pace = pace
+        self.casting_timeout_s = casting_timeout_s
 
     def attach(self, room: Room) -> None:
         room.bots = BotCrew(self, room)
@@ -55,20 +63,70 @@ class BotCrew:
         self._room = room
         self._rng: random.Random = room.rng
         self._bots: list[Bot] = []
+        self._secrets: dict[str, CounterGoal] = {}
+        self._casting: asyncio.Task[None] | None = None
+        self._earlier: list[str] = []
+        """Characters of earlier rounds, as "name, role"."""
+        self._stories: list[str] = []
+        """Of earlier rounds, then of this one if it has one."""
+        self._story = ""
         self._rounds = 0
         self._last_step: float | None = None
         self._next_debug = 0.0
 
-    def enter(self) -> None:
-        """Replace the last round's bots by a new cast: nothing carries over between rounds."""
+    @property
+    def max_count(self) -> int:
+        return MAX_BOTS
+
+    def leave(self) -> None:
         self.stop()
         for bot in self._bots:
             self._room.remove_bot(bot.player.id)
-        service = self._service
-        floor = Floor(self._room, service.pace)
+        self._bots = []
+
+    def prepare(
+        self, bot_ids: Sequence[str], goals: Collection[Goal], ready: Callable[[], None]
+    ) -> None:
+        self._rounds += 1
+        names = {p.id: p.name for p in self._room.humans}
+        dealt = assign_counter_goals(bot_ids, goals, names, self._room.scene, self._rng)
+        self._secrets = {bot_id: dealt[bot_id] for bot_id in bot_ids}
+        self._casting = asyncio.create_task(self._cast(ready), name=f"casting-{self._room.id}")
+
+    async def _cast(self, ready: Callable[[], None]) -> None:
+        """Nothing carries over between rounds but what to avoid: every cast is new."""
+        service, room = self._service, self._room
+        try:
+            cast = await invent_cast(
+                service.scheduler,
+                list(self._secrets.values()),
+                room.settings,
+                room.theme,
+                service.scene_description,
+                self._rng,
+                self._earlier,
+                self._stories,
+                service.casting_timeout_s,
+                {"round": self._round_id},
+            )
+        except Exception:  # the round must start all the same
+            log.exception("room %s: casting failed", room.id)
+            cast = Cast(pick_personalities(len(self._secrets), self._rng), invented=0)
+        self._casting = None
+        self._earlier += [f"{p.name}, {p.role}" for p in cast.personalities]
+        del self._earlier[:-MAX_EARLIER]
+        self._story = cast.story
+        if cast.story:
+            self._stories = [*self._stories, cast.story][-MAX_STORIES:]
+        if not cast.invented and room.host_id is not None:
+            room.players[room.host_id].outbox.send(
+                ErrorMsg(code="no_new_characters", message="the model invented no characters")
+            )
+        floor = Floor(room, service.pace)
+        crowd = max(1.0, len(self._secrets) / CALM_CROWD)
         self._bots = [
             Bot(
-                self._room,
+                room,
                 personality,
                 service.scheduler,
                 service.navigator,
@@ -76,22 +134,25 @@ class BotCrew:
                 service.carry_limit_s,
                 floor,
                 service.pace,
+                bot_id,
+                crowd,
             )
-            for personality in pick_personalities(service.count, self._rng)
+            for bot_id, personality in zip(self._secrets, cast.personalities, strict=True)
         ]
+        ready()
 
-    def start(self, goals: Collection[Goal]) -> None:
-        self._rounds += 1
+    @property
+    def _round_id(self) -> str:
+        return f"{self._room.id}-{self._rounds}"
+
+    def start(self) -> None:
         self._last_step = None
-        names = {p.id: p.name for p in self._room.players.values()}
-        secrets = assign_counter_goals(
-            [b.player.id for b in self._bots], goals, names, self._room.scene, self._rng
-        )
         for bot in self._bots:
             bot.start(
-                secrets[bot.player.id],
+                self._secrets[bot.player.id],
                 self._service.scene_description,
-                f"{self._room.id}-{self._rounds}",
+                self._round_id,
+                self._story,
             )
 
     def step(self) -> None:
@@ -109,5 +170,8 @@ class BotCrew:
                 self._room.tell_humans(bot.debug())
 
     def stop(self) -> None:
+        if self._casting is not None:
+            self._casting.cancel()
+            self._casting = None
         for bot in self._bots:
             bot.stop()

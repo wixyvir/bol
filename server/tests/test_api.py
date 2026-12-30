@@ -39,8 +39,44 @@ def test_room_lookup(client: TestClient) -> None:
         "humans": 0,
         "max_humans": 2,
         "round_state": "lobby",
+        "language": "en",
+        "context": "",
     }
     assert client.get("/api/rooms/nope0").status_code == 404
+
+
+def test_a_room_has_a_language_and_a_context(client: TestClient) -> None:
+    new = {"language": "fr", "context": "  Un village de pêcheurs,\naprès la tempête. "}
+    created = client.post("/api/rooms", json=new)
+    assert created.status_code == 201
+    path = f"/api/rooms/{created.json()['room_id']}"
+    context = "Un village de pêcheurs, après la tempête."
+    assert client.get(path).json()["language"] == "fr"
+    assert client.get(path).json()["context"] == context
+    with client.websocket_connect(f"/ws/rooms/{created.json()['room_id']}") as ws:
+        ws.send_json({"type": "join", "name": "Ana"})
+        settings = _next(ws, "settings")
+        assert (settings["language"], settings["context"]) == ("fr", context)
+        ws.send_json({"type": "configure", "tones": ["fun"], "bot_count": 4, "characters": []})
+        settings = _next(ws, "settings")
+        assert (settings["tones"], settings["bot_count"], settings["max_bots"]) == (["fun"], 0, 0)
+
+
+@pytest.mark.parametrize(
+    "new", [{"language": "xx"}, {"context": "x" * 501}, {"context": "a\u001bb"}, {"tone": "fun"}]
+)
+def test_bad_room_settings_are_refused(client: TestClient, new: dict[str, str]) -> None:
+    assert client.post("/api/rooms", json=new).status_code == 422
+
+
+def test_scene_names_come_in_the_language_of_the_room(client: TestClient) -> None:
+    def names(url: str) -> set[str]:
+        scene = client.get(url).json()
+        return {e["description"] for e in scene["objects"] + scene["places"]}
+
+    assert "a heavy iron key" in names("/scene.json")
+    assert "une lourde clé en fer" in names("/scene.json?language=fr")
+    assert client.get("/scene.json?language=xx").status_code == 422
 
 
 def test_scene_files_are_served(client: TestClient) -> None:

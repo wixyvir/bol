@@ -56,7 +56,7 @@ The server is the single source of truth for who is where, who holds what, who h
 
 - A room is an in-memory object keyed by a short id in the share link (`/r/{room_id}`).
 - Each room runs its own asyncio task with a fixed tick of 20 Hz for simulation and bots.
-- Round state machine: `LOBBY` (host sets tone tags and bot count) → `GENERATING` (personalities and goals) → `PLAYING` (10 minute timer) → `ENDED` (podium).
+- Round state machine: `LOBBY` (host sets tone tags, bot count and character ideas) → `GENERATING` (personalities and goals) → `PLAYING` (10 minute timer) → `ENDED` (podium).
 - End conditions are checked every tick: 3 finishers, every human finished, or timer expired.
 
 **Movement model (pragmatic authority)**
@@ -82,14 +82,16 @@ The server is the single source of truth for who is where, who holds what, who h
 | --- | --- | --- |
 | Client → server | `join` | display name |
 | Client → server | `move` | position, rotation |
+| Client → server | `configure` | tone tags, bot count, character ideas (host only, between rounds) |
 | Client → server | `start` | none (host only) |
 | Client → server | `interact` | target id |
 | Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
-| Client → server | `typing` | whether the player is writing; repeated, expires after 6 s |
+| Client → server | `typing` | whether the player is writing, until a 5 s pause; an open chat box alone does not count. Repeated, expires after 6 s |
 | Server → client | `snapshot` | positions of all entities, held objects |
 | Server → client | `interaction` | what your `interact` did |
 | Server → client | `chat` | speaker, text, addressed to, suggested replies |
+| Server → client | `settings` | language, context, tone tags, bot count; character ideas for the host only |
 | Server → client | `goal` | your private goal |
 | Server → client | `round` | state, timer, finishers, podium |
 
@@ -130,7 +132,16 @@ bots is remembered but only wakes the bot it is addressed to, a few times in a r
 
 After the first playtest, bots were slowed down to human speed (`bots/floor.py`): they take turns,
 leave time to read and reply, and wait for a player who is typing. `say` also takes `replies`, up to
-three answers the player can pick instead of typing.
+three answers the player can pick instead of typing. A line only waits for the player it is for, so
+two conversations side by side do not silence each other, and an answer to a player is never dropped.
+
+The call log of the first milestone 4 rounds led to these changes. A bot is shown its own last
+lines, and a line it volunteers is dropped when it is nearly the same as one of them. When it is
+spoken to, it is asked to do what it agrees to in the same answer, and then only leaves time to read
+before it sets off. `hiding_spot` stays the same place while nobody is near it, a bot lies low there
+for 15 seconds, and it knows which objects it hid. Memory is summed up in the room's language, beside
+the bot's other thoughts (so a bot can have a summary running next to its one thought), because a
+busy bot was always interrupted; a failed or empty summary is tried again after 30 seconds.
 
 **LLM scheduler**
 
@@ -143,6 +154,26 @@ three answers the player can pick instead of typing.
 - One LLM call returns all bot personalities at once as a JSON list validated by Pydantic, which keeps them distinct from each other.
 - Inputs: scene description, host tone tags, the optional pre-written base list, and the counter-goals already assigned.
 - Output per bot: name, backstory, traits (including honesty), speaking style, and its counter-goal phrased in character.
+
+As built in milestone 4 (`bots/casting.py`): goals are dealt when the host starts, characters are
+written for the counter-goals, then the bots join and the timer starts. The call first writes a
+shared story that every bot knows: what this place is, one concrete event that left traces, what
+is at stake, what divides people. It grows
+out of the room's Context, or out of random words when there is none; the scene is only its stage
+and the moods its tone. Each character then gets a part in it and a tie to another one, and
+both are told their side of it. The server
+draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
+because a model left alone keeps writing the same few. A character that fails validation is
+replaced by a hand-written one; if the whole call fails or takes over 60 s, waiting for a free slot included, the round starts with a
+hand-written cast. Bots with nothing to guard get an aim of their own, such as gossiping or bringing
+people together. Goals dealt during the wait, to someone who joins or whose target leaves, are not
+guarded by any bot, as when someone joins mid-round: starting over would let every arrival delay
+the round.
+
+With more than 4 bots, each one takes initiatives less often in proportion, only the two nearest
+bots consider a line said to nobody in particular, and bots leave players alone who are already
+talking to another bot. In simulation, 10 bots ask the model about 22 times a minute, half as often
+as before, and answers to players are not slowed down.
 
 ## Client and scene pipeline
 
@@ -160,8 +191,51 @@ The scene is built once in Forma, exported as GLB, and a build script turns it i
 
 - Loads the GLB with Three.js `GLTFLoader` and maps `obj_*` nodes to live entities driven by server snapshots.
 - Third-person camera, WASD movement, and one interact key that targets the nearest entity in range.
-- HTML overlay for the private goal card, round timer, proximity chat log, speech bubbles above heads, a bot tag on name plates, and the end podium.
+- HTML overlay for the private goal card, round timer, proximity chat log, speech bubbles above heads (kept on screen and apart; at the edge, with a name, for a speaker out of view), a bot tag on name plates, and the end podium.
 - A debug overlay (dev only) that shows each bot's current plan and last LLM reasoning, which is the fastest way to tune personalities.
+
+## Room settings and voice
+
+Language and Context are chosen when the room is created; voice (milestone 5) adds two streaming paths through the game server, which keeps the Mistral API key off the browser.
+
+**Room settings**
+
+- `language` (ISO code) and `context` (free text, capped at a few hundred characters) are part of the room, set by `POST /api/rooms` and fixed after that.
+- Both go into the personality generation call and every bot system prompt; `context` is sent to clients for the join screen and HUD.
+- The language list is the intersection of what realtime speech-to-text and text-to-speech support. Start with English, French, German, Spanish, Italian, Portuguese and Dutch, and check the realtime STT language list before adding more.
+
+As built in milestone 4: goals and object names use the room's language too, from hand-written
+translations in `assets/names.json` that the server applies to the scene manifest. The rest of the
+interface is in English.
+
+**Human voice in (speech-to-text)**
+
+1. Push-to-talk in the client captures the mic (`getUserMedia` + an AudioWorklet) and sends 16 kHz 16-bit mono PCM as binary frames on the existing game WebSocket.
+2. The server opens a Mistral realtime transcription WebSocket for that speaker (`voxtral-mini-transcribe-realtime-3`), forwards the audio and streams text deltas back to the speaker as a live caption.
+3. On release the server ends the session; the final transcript becomes a normal `say` message, so proximity, interrupts and bot perception work exactly as for typed text.
+
+**Bot voice out (text-to-speech)**
+
+1. When the mind calls `say`, the text goes to chat at once, and the server requests speech with `stream: true` and `response_format: pcm` (time to first audio is about 0.8 s for PCM versus about 3 s for MP3).
+2. Audio chunks arrive as server-sent events and are forwarded only to clients in hearing range, tagged with the bot id.
+3. The client plays them as Three.js `PositionalAudio` on the bot’s avatar; the body plays a talking state and the bot does not start a new line until playback ends.
+
+**Voices**
+
+- The server loads Mistral’s preset voice list at startup; during `GENERATING` each bot gets a voice that fits its personality and the room language.
+- Voice cloning is out of scope.
+
+**Later optimization:** Mistral also offers a realtime TTS WebSocket that takes text in pieces, so the bot can start speaking while the LLM is still generating its reply.
+
+**Facts checked on 2026-12-29** ([audio docs](https://docs.mistral.ai/studio/audio), [languages](https://docs.mistral.ai/studio/audio/specs-and-limits/languages), [realtime STT](https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime), [streaming TTS](https://docs.mistral.ai/studio/audio/text-to-speech/stream-speech), [Voxtral TTS launch](https://mistral.ai/news/voxtral-tts/))
+
+| Item | Speech-to-text (realtime) | Text-to-speech |
+| --- | --- | --- |
+| Model | `voxtral-mini-transcribe-realtime-3` | `voxtral-mini-tts-3-0` |
+| Transport | WebSocket, PCM 16 kHz in, text deltas out | HTTPS, server-sent audio chunks (`stream: true`) |
+| Languages | 46 languages and dialects | 39 languages |
+| Latency | Streaming delay set from 80 to 1,200 ms (default 480 ms) | About 0.8 s to first audio with PCM |
+| Price | Not confirmed in the docs read | $16 per million characters (launch post) |
 
 ## Build plan
 
@@ -188,7 +262,8 @@ bol/
 1. **Walking skeleton:** FastAPI WebSocket server, Three.js client loads the GLB, 2 humans join by link and see each other move.
 2. **Game loop:** interactions, pick up and drop, goals, proximity chat, 10 minute round, podium.
 3. **First bots:** body and mind for 3 bots with hand-written personalities, tool calling, interrupts, debug overlay.
-4. **Full prototype:** personality generation from tone tags, 10 bots, LLM scheduler tuning, playtest with 3 friends.
+4. **Full prototype:** personality generation from tone tags, room language and Context, 10 bots, LLM scheduler tuning, playtest with 3 friends.
+5. **Voice:** push-to-talk speech-to-text, streamed bot speech with per-bot voices and positional audio, mute toggle.
 
 **Best practices**
 
@@ -207,3 +282,4 @@ bol/
 | Players talk bots into revealing secrets | Partly a feature; honesty traits in the system prompt decide how easily a bot gives in |
 | Bots call invalid actions | Pydantic validation and world checks before execution |
 | One process holds all state, so a crash ends all rounds | Acceptable for a prototype; Redis-backed state is the path to multiple servers later |
+| Voice adds delay on top of the LLM: transcript, reply, then first audio | Show text before audio, stream PCM, keep bot lines short, move to realtime TTS later |

@@ -17,9 +17,14 @@ FOLLOW_S = 30.0
 FOLLOW_M = 2.0
 REACH_M = 1.2
 HOLD_SPEECH_S = 30.0
-"""A bot that does not get a word in for this long drops what it wanted to say."""
+"""A bot that does not get a word in for this long drops what it wanted to say, unless
+somebody waits for it."""
 REPATH_M = 0.75
 """Plan a new path once the target has moved this far."""
+HIDE_S = 15.0
+"""How long a bot lies low in its quiet spot when it has no other plan there."""
+HIDEOUT_FREE_M = 6.0
+"""With somebody this close to it, the quiet spot is not quiet anymore."""
 STROLL_AFTER_S = 5.0
 STROLL_M = 4.0
 """Roughly how far a stroll goes."""
@@ -32,7 +37,7 @@ class Walk:
 
 @dataclass(frozen=True)
 class Hide:
-    """Walk to a quiet spot."""
+    """Walk to the bot's quiet spot."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,10 @@ class Speak:
     """Answers to suggest to the human it is said to."""
     stay: bool = False
     """Give them time to reply, even if it is not a question."""
+    leaving: bool = False
+    """It does something right after, such as leading the way: only leave them time to read."""
+    answer: bool = False
+    """A human asked for it: it may come late, but it is never dropped."""
 
 
 Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Wait
@@ -84,7 +93,7 @@ class PlanEnded:
 class Voice(Protocol):
     """How the body speaks: when it is the bot's turn, or not at all."""
 
-    def may_speak(self) -> bool: ...
+    def may_speak(self, speech: Speak) -> bool: ...
 
     def speak(self, speech: Speak) -> None: ...
 
@@ -120,6 +129,8 @@ class Body:
         self._path: list[Point] | None = None
         self._path_goal: Point | None = None
         self._spot: Point | None = None
+        self._hideout: Point | None = None
+        """The quiet spot it used last."""
         self._attending: str | None = None
         self._attend_until = 0.0
         self._idle_since: float | None = None
@@ -137,6 +148,8 @@ class Body:
         """Replace the current plan."""
         self.hush()
         self._plan = deque(steps)
+        if self._plan and isinstance(self._plan[-1], Hide):
+            self._plan.append(Wait(HIDE_S))
         self._done = []
         self._next_step()
 
@@ -144,13 +157,18 @@ class Body:
         """Say something as soon as possible, without touching the plan."""
         self._unsaid.extend(speeches)
 
-    def hush(self) -> None:
-        """Drop what is still waiting to be said."""
+    def hush(self, asker: str | None = None) -> None:
+        """Drop what is still waiting to be said, except answers: people wait for those. Only
+        ``asker``, who has just said something new, gets a fresh answer instead."""
         planned = [s for s in self._plan if isinstance(s, Speak)]
-        for speech in (*self._unsaid, *planned):
-            self._voice.keep_quiet(speech)
-        self._unsaid.clear()
-        self._unsaid_since = None
+        waiting = [*self._unsaid, *planned]
+        kept = [s for s in waiting if s.answer and s.to != asker]
+        for speech in waiting:
+            if speech not in kept:
+                self._voice.keep_quiet(speech)
+        if not kept or not self._unsaid or kept[0] is not self._unsaid[0]:
+            self._unsaid_since = None
+        self._unsaid = deque(kept)
         if planned:
             self._plan = deque(s for s in self._plan if not isinstance(s, Speak))
             self._next_step()
@@ -260,6 +278,9 @@ class Body:
                 self._room.drop(self._player.id)
                 if held is None:
                     return PlanEnded("you had nothing to put down", False)
+                if self._hideout and self._senses.distance(self._hideout) <= REACH_M:
+                    self._senses.hid(held.id)
+                    return PlanEnded(f"you hid {name(held.id)} in your quiet spot", True)
                 return PlanEnded(f"you put down {name(held.id)}", True)
             case Hide():
                 self._spot = self._spot or self._quiet_spot()
@@ -292,9 +313,10 @@ class Body:
 
     def _try_to_say(self, speech: Speak, since: float, now: float) -> bool:
         """Say it if it is the bot's turn. True when it is dealt with, said or not."""
-        if self._voice.may_speak():
+        waited = now - since >= HOLD_SPEECH_S
+        if self._voice.may_speak(speech) or (waited and speech.answer):
             self._voice.speak(speech)
-        elif now - since >= HOLD_SPEECH_S:
+        elif waited:
             self._voice.keep_quiet(speech)
         else:
             return False
@@ -400,12 +422,16 @@ class Body:
             self._stroll = self._navigator.find_path(self._here, goal, 0.5) or []
 
     def _quiet_spot(self) -> Point:
-        """Of a few random points, the one furthest from anything of interest."""
+        """The same as last time while nobody is near it, so that the bot finds again what it hid.
+        Else, of a few random points, the one furthest from anything of interest."""
         busy = [s.position for s in self._senses.players.values() if s.position is not None]
+        if self._hideout and all(math.dist(self._hideout, b) > HIDEOUT_FREE_M for b in busy):
+            return self._hideout
         busy += [(p.position[0], p.position[2]) for p in self._room.scene.places]
         busy += [(o.position[0], o.position[2]) for o in self._room.scene.objects]
         points = [self._navigator.random_point(self._rng) for _ in range(12)]
-        return max(points, key=lambda p: min((math.dist(p, b) for b in busy), default=0.0))
+        self._hideout = max(points, key=lambda p: min((math.dist(p, b) for b in busy), default=0.0))
+        return self._hideout
 
     def _face(self, point: Point) -> None:
         x, z = self._here

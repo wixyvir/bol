@@ -28,8 +28,8 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
   await expect(ana.page.locator(".goal")).toContainText("Found:");
   await expect(ben.page.locator(".toasts")).toContainText("Ana finished 1st!");
 
-  // Ana walks far away: Ben must not hear her any more.
-  await ana.walkTo([-11, -3], 1);
+  // Ana walks far away: Ben must not hear her any more. Not onto the key, which may be his goal.
+  await ana.walkTo([-11, -6.5], 1);
   await ana.page.keyboard.press("Enter");
   await ana.page.keyboard.type("found mine");
   await ana.page.keyboard.press("Enter");

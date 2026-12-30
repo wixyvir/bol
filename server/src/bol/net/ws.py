@@ -13,6 +13,7 @@ from bol.game.room import Player, Room, RoomFullError
 from bol.net.connection import WebSocketOutbox
 from bol.net.protocol import (
     AnyClientMessage,
+    ConfigureMsg,
     DropMsg,
     ErrorCode,
     ErrorMsg,
@@ -100,6 +101,8 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
             match msg:
                 case MoveMsg():
                     room.apply_move(player.id, msg.position, msg.rotation, msg.seq)
+                case ConfigureMsg():
+                    room.configure(player.id, msg.tones, msg.bot_count, msg.characters)
                 case StartMsg():
                     room.start_round(player.id)
                 case InteractMsg():

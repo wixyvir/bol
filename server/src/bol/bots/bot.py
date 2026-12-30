@@ -3,9 +3,10 @@
 import asyncio
 import logging
 import random
-import re
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from enum import IntEnum
 
 from bol.bots import actions
@@ -13,8 +14,8 @@ from bol.bots.body import Body, Drop, Follow, Give, Hide, PickUp, Speak, Step, W
 from bol.bots.counter_goals import CounterGoal
 from bol.bots.floor import ANSWER_WAIT_S, Floor
 from bol.bots.memory import Memory
-from bol.bots.personality import Personality
-from bol.bots.prompts import summary_prompt, system_prompt
+from bol.bots.personality import Personality, mentions
+from bol.bots.prompts import lost_thread, summary_prompt, system_prompt
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
 from bol.llm.client import LLMError, LLMReply, LLMRequest
@@ -35,23 +36,32 @@ IDLE_ALONE_S = (30.0, 50.0)
 GAP_NEAR_S = 8.0
 GAP_ALONE_S = 12.0
 """Shortest time between two thoughts, unless a human talks to the bot. Both this and the idle
-time near humans are multiplied by the pace."""
+time near humans are multiplied by the pace, and stretched in a crowd: ten bots with half as many
+ideas each are still a lively place, and the model keeps up."""
 FAILURE_GAP_S = (5.0, 60.0)
 """Pause after a failed call: starts at the first value, doubles up to the second. A human who
 speaks to the bot only waits for the first, so the bot recovers soon after the model does."""
+
+SUMMARY_RETRY_S = 30.0
+"""Pause after a summary that failed. The notes it was about are kept meanwhile."""
 
 APPROACH_COOLDOWN_S = 40.0
 MAX_BOT_TALK = 4
 """Answers to other bots in a row before a bot drops the conversation..."""
 BOT_TALK_RESET_S = 30.0
 """...until a human speaks or this much time has passed."""
+MAX_ANSWERING = 2
+"""How many bots consider answering a line that is for nobody in particular."""
 MAX_SAYS = 2
 MAX_SAY_CHARS = 200
 MAX_REPLIES = 3
 MAX_REPLY_CHARS = 60
+OWN_LINES = 8
+"""How many of its last lines a bot is reminded of, so as not to repeat itself."""
+SAME_LINE = 0.8
+"""Two lines at least this similar (0 to 1) are the same line."""
 MAX_EVENTS = 8
 """Events one thought is told about; older ones are still in the bot's memory."""
-LOST_THREAD = "Sorry, I lost my train of thought. What were you saying?"
 
 
 class Urgency(IntEnum):
@@ -92,14 +102,17 @@ class Bot:
         carry_limit_s: float,
         floor: Floor,
         pace: float,
+        bot_id: str | None = None,
+        crowd: float = 1.0,
     ) -> None:
         self._floor = floor
         self._pace = pace
+        self._crowd = crowd
         self._asker: str | None = None
         """The human who last spoke to the bot."""
         self.personality = personality
         x, z = navigator.random_point(rng)
-        self.player = room.add_bot(personality.name, self, (x, 0.0, z))
+        self.player = room.add_bot(personality.name, self, (x, 0.0, z), bot_id)
         self._room = room
         self._scheduler = scheduler
         self._rng = rng
@@ -108,6 +121,9 @@ class Bot:
             room, self.player, self._senses, navigator, rng, carry_limit_s, voice=self
         )
         self._memory = Memory()
+        self._own_lines: deque[str] = deque(maxlen=OWN_LINES)
+        self._summary: asyncio.Task[None] | None = None
+        self._next_summary = 0.0
         self._goal: CounterGoal | None = None
         self._system = ""
         self._tags: dict[str, str] = {}
@@ -130,9 +146,19 @@ class Bot:
 
     # ------------------------------------------------------------------ round
 
-    def start(self, goal: CounterGoal, scene_description: str, round_id: str) -> None:
+    def start(
+        self, goal: CounterGoal, scene_description: str, round_id: str, story: str = ""
+    ) -> None:
         self._goal = goal
-        self._system = system_prompt(self.personality, self.player.name, goal, scene_description)
+        self._system = system_prompt(
+            self.personality,
+            self.player.name,
+            goal,
+            scene_description,
+            self._room.theme,
+            self._room.settings.tones,
+            story,
+        )
         self._tags = {"round": round_id, "bot": self.player.name}
         self._senses.look()
         # Spread the first thoughts, so bots do not all move and speak at once.
@@ -140,6 +166,9 @@ class Bot:
 
     def stop(self) -> None:
         """Stop thinking. The body stays where it is."""
+        if self._summary is not None:
+            self._summary.cancel()
+            self._summary = None
         if self._task is not None:
             self._task.cancel()
             self._task = None
@@ -172,6 +201,7 @@ class Bot:
             return
         if speaker is self.player:
             self._remember(f'You said: "{msg.text}"')
+            self._own_lines.append(msg.text)
             return
         addressees = self._addressees(msg)
         to_me = self.player.id in addressees
@@ -188,13 +218,15 @@ class Bot:
             if to_me:
                 self._asker = speaker.id
                 self._floor.asked(speaker, self.player, now)
-                self._body.hush()  # what it was about to say came before the question
+                self._body.hush(speaker.id)  # what it was about to say came before the question
                 self._body.attend(speaker.id, now + ANSWER_WAIT_S)
                 self._notice(Urgency.ADDRESSED, line)
             elif addressees:  # let them talk
                 self._remember(line)
-            else:
+            elif self._among_nearest(speaker, MAX_ANSWERING):
                 self._notice(Urgency.HUMAN_HEARD, line)
+            else:
+                self._remember(line)
             return
         if now - self._bot_talk_at > BOT_TALK_RESET_S:
             self._bot_talk = 0
@@ -211,12 +243,18 @@ class Bot:
         if msg.to is not None:
             return [msg.to]
         others = [p for p in self._room.players.values() if p.id != msg.speaker_id]
-        named = [p.id for p in others if _mentions(msg.text, p.name)]
+        named = [p.id for p in others if mentions(msg.text, p.name)]
         speaker = self._room.players[msg.speaker_id]
         if named or speaker.kind == "bot":  # bots say who they talk to
             return named
         nearest = self._in_front_of(speaker)
         return [nearest.id] if nearest else []
+
+    def _among_nearest(self, speaker: Player, count: int) -> bool:
+        """Whether this is one of the ``count`` bots closest to the speaker. Ids settle ties."""
+        bots = [p for p in self._room.players.values() if p.kind == "bot"]
+        bots.sort(key=lambda p: (_gap(p.position, speaker.position), p.id))
+        return self.player in bots[:count]
 
     def _in_front_of(self, human: Player) -> Player | None:
         """The player closest to a human, within conversation distance."""
@@ -248,7 +286,8 @@ class Bot:
                 if now < self._greeted.get(seen.human_id, 0.0):
                     continue
                 self._greeted[seen.human_id] = now + APPROACH_COOLDOWN_S
-            if mine or seen.human_id is not None:
+            taken = seen.human_id is not None and self._floor.taken(seen.human_id, now)
+            if mine or (seen.human_id is not None and not taken):
                 self._notice(Urgency.SAW, seen.text)
             else:
                 self._remember(seen.text)
@@ -284,12 +323,12 @@ class Bot:
         """Start a thought if there is a reason to and the time has come."""
         if not self._room.round.playing:
             return  # this very step may have ended the round
+        if self._memory.wants_summary and self._summary is None and now >= self._next_summary:
+            self._summary = asyncio.create_task(self._summarize())
         if self._thinking_about is not None:
             return  # _notice() interrupts it if something more urgent happens
         if self._pending is None:
-            if self._memory.wants_summary and now >= self._next_thought:
-                self._think(Trigger(Urgency.SUMMARY), now)
-            elif not self._body.busy and not self._body.attending and now >= self._idle_at:
+            if not self._body.busy and not self._body.attending and now >= self._idle_at:
                 self._think(Trigger(Urgency.IDLE, ["Nothing in particular."]), now)
             return
         human_waits = self._pending.urgency is Urgency.ADDRESSED
@@ -301,8 +340,6 @@ class Bot:
 
     @staticmethod
     def _outranks(new: Trigger, current: Trigger) -> bool:
-        if current.urgency is Urgency.SUMMARY:
-            return new.urgency <= Urgency.HUMAN_HEARD  # else a busy bot would never finish one
         # A human who adds something also restarts the answer: it must cover all they said.
         return new.urgency is Urgency.ADDRESSED or new.urgency < current.urgency
 
@@ -330,21 +367,18 @@ class Bot:
         # when the answer is already there, and nothing below the await suspends, so a superseded
         # thought can never act.
         try:
-            if trigger.urgency is Urgency.SUMMARY:
-                await self._summarize()
-            else:
-                reply = await self._scheduler.complete(
-                    LLMRequest(
-                        self._system,
-                        self._situation(trigger),
-                        actions.TOOL_DEFINITIONS,
-                        self._tags | {"trigger": self._last_trigger},
-                    ),
-                    trigger.urgency,
-                )
-                if not reply.tool_calls:
-                    raise LLMError("the answer contains no tool call")
-                self._act(reply, trigger)
+            reply = await self._scheduler.complete(
+                LLMRequest(
+                    self._system,
+                    self._situation(trigger),
+                    actions.TOOL_DEFINITIONS,
+                    self._tags | {"trigger": self._last_trigger},
+                ),
+                trigger.urgency,
+            )
+            if not reply.tool_calls:
+                raise LLMError("the answer contains no tool call")
+            self._act(reply, trigger)
             self._failures = 0
         except LLMError as e:
             self._fail(trigger, e)
@@ -357,7 +391,7 @@ class Bot:
         self._task = None
         self.player.thinking = False
         near = self._senses.humans_within(NEAR_HUMANS_M)
-        gap = GAP_NEAR_S * self._pace if near else GAP_ALONE_S
+        gap = (GAP_NEAR_S * self._pace if near else GAP_ALONE_S) * self._crowd
         if self._failures:
             first, longest = FAILURE_GAP_S
             gap = max(gap, min(first * 2 ** (self._failures - 1), longest))
@@ -366,21 +400,29 @@ class Bot:
         idle = (
             self._rng.uniform(*IDLE_NEAR_S) * self._pace
             if near
-            else self._rng.uniform(*IDLE_ALONE_S)
+            else self._rng.uniform(*IDLE_ALONE_S) * self._crowd
         )
         self._idle_at = max(now + idle, self._next_thought)
 
     async def _summarize(self) -> None:
+        """Runs beside the bot's thoughts: it takes long, and a busy bot, always interrupted, is
+        the one that needs it most."""
         up_to, notes = self._memory.to_summarize()
-        reply = await self._scheduler.complete(
-            LLMRequest(
-                summary_prompt(self.player.name), notes, tags=self._tags | {"trigger": "summary"}
-            ),
-            Urgency.SUMMARY,
-        )
-        if not reply.text:
-            raise LLMError("empty summary")
-        self._memory.summarized(up_to, reply.text)
+        prompt = summary_prompt(self.player.name, self._room.theme.language)
+        try:
+            reply = await self._scheduler.complete(
+                LLMRequest(prompt, notes, tags=self._tags | {"trigger": "summary"}),
+                Urgency.SUMMARY,
+                _check_summary,
+            )
+            self._memory.summarized(up_to, reply.text)
+        except LLMError as e:
+            log.warning("bot %s could not sum up its memory: %s", self.player.name, e)
+            self._next_summary = self._room.clock() + SUMMARY_RETRY_S
+        except Exception:
+            log.exception("bot %s failed to sum up its memory", self.player.name)
+            self._next_summary = self._room.clock() + SUMMARY_RETRY_S
+        self._summary = None
 
     def _fail(self, trigger: Trigger, error: LLMError | None) -> None:
         self._failures += 1
@@ -388,24 +430,46 @@ class Bot:
             log.warning("bot %s got no answer from the model: %s", self.player.name, error)
         self._thought, self._actions = "", "(no answer from the model)"
         if trigger.urgency is Urgency.ADDRESSED:
-            self._body.say_next([Speak(LOST_THREAD, self._asker, stay=True)])
+            self._body.say_next(
+                [Speak(lost_thread(self._room.theme.language), self._asker, stay=True, answer=True)]
+            )
 
     def _situation(self, trigger: Trigger) -> str:
         left = self._room.round.remaining_s(self._room.clock()) or 0.0
         parts = [
             f"# Around you\n{self._senses.describe()}",
             f"# What you remember\n{self._memory.text() or 'Nothing yet.'}",
+            *self._already_said(),
             f"# What you are doing\nYou are {self._body.describe()}. "
             f"{left / 60:.0f} minutes are left.",
             "# What just happened\n" + "\n".join(f"- {e}" for e in trigger.events),
         ]
         if trigger.urgency is Urgency.ADDRESSED:
-            parts.append("Someone is talking to you and waiting: answer them with say.")
+            parts.append(
+                "Someone is talking to you and waiting: answer them with say, each of them if "
+                "there are several. If they ask you to do something and you agree, also do it "
+                "now, with the tool for it."
+            )
         elif self._body.busy:
             parts.append("What do you do, if anything? To carry on as before, call wait.")
         else:
             parts.append("What do you do next?")
         return "\n\n".join(parts)
+
+    def _already_said(self) -> list[str]:
+        if not self._own_lines:
+            return []
+        lines = "\n".join(f'- "{line}"' for line in self._own_lines)
+        return [
+            f"# Your last lines\n{lines}\nPeople heard these. Do not make the same point again, "
+            "and use none of these phrases: move on to something else."
+        ]
+
+    def _is_old_news(self, text: str) -> bool:
+        return any(
+            SequenceMatcher(None, text.casefold(), line.casefold()).ratio() >= SAME_LINE
+            for line in self._own_lines
+        )
 
     # ------------------------------------------------------------------ acting
 
@@ -419,7 +483,11 @@ class Bot:
                 if not isinstance(action, actions.Say):
                     steps.append(self._step_for(action))
                 elif sum(isinstance(s, Speak) for s in steps) < MAX_SAYS:
-                    steps.append(self._speech(action, trigger))
+                    speech = self._speech(action, trigger)
+                    if trigger.urgency is not Urgency.ADDRESSED and self._is_old_news(speech.text):
+                        done.append("say DROPPED: said before")  # better quiet than a parrot
+                        continue
+                    steps.append(speech)
             except actions.InvalidActionError as e:
                 log.info("bot %s: ignored %s: %s", self.player.name, call.name, e)
                 self._remember(f"(You could not do that: {e})")
@@ -433,8 +501,14 @@ class Bot:
 
         speeches = [s for s in steps if isinstance(s, Speak)]
         moves = [s for s in steps if not isinstance(s, Speak)]
+        if trigger.urgency is Urgency.ADDRESSED and speeches and not isinstance(steps[0], Speak):
+            # The plan is on hold while someone waits for an answer, so the answer comes first.
+            steps.remove(speeches[0])
+            steps.insert(0, speeches[0])
         carry_on = self._body.busy and trigger.urgency is not Urgency.PLAN_ENDED
         if moves and not (carry_on and all(isinstance(s, Wait) for s in moves)):
+            if trigger.urgency is Urgency.ADDRESSED and not isinstance(moves[0], Wait):
+                steps = [replace(s, leaving=True) if isinstance(s, Speak) else s for s in steps]
             self._body.do(steps)
             if not speeches:
                 self._body.stop_attending()
@@ -452,17 +526,25 @@ class Bot:
         if to is None and trigger.urgency is Urgency.ADDRESSED:
             to = self._asker
         replies = [_speakable(r, MAX_REPLY_CHARS) for r in action.replies]
-        return Speak(text, to, tuple(dict.fromkeys(r for r in replies if r))[:MAX_REPLIES])
+        return Speak(
+            text,
+            to,
+            tuple(dict.fromkeys(r for r in replies if r))[:MAX_REPLIES],
+            answer=trigger.urgency is Urgency.ADDRESSED,
+        )
 
     # ------------------------------------------------------------------ voice
 
-    def may_speak(self) -> bool:
-        return self._floor.may_speak(self.player, self._room.clock())
+    def may_speak(self, speech: Speak) -> bool:
+        now = self._room.clock()
+        return self._floor.may_speak(self.player, speech.to, speech.answer, now)
 
     def speak(self, speech: Speak) -> None:
         now = self._room.clock()
         self._room.say(self.player.id, speech.text, speech.to, speech.replies)
-        wants_reply = speech.stay or bool(speech.replies) or "?" in speech.text
+        wants_reply = not speech.leaving and (
+            speech.stay or bool(speech.replies) or "?" in speech.text
+        )
         length = len(speech.text) + sum(map(len, speech.replies))
         until = self._floor.spoke(self.player, speech.to, length, wants_reply, now)
         listener = self._room.players.get(speech.to or "")
@@ -520,8 +602,9 @@ def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
     return ((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
 
 
-def _mentions(text: str, name: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE) is not None
+def _check_summary(reply: LLMReply) -> None:
+    if not reply.text:
+        raise LLMError("empty summary")
 
 
 def _speakable(text: str, limit: int) -> str:

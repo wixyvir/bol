@@ -1,10 +1,13 @@
+from typing import get_args
+
 import pytest
 from pydantic import ValidationError
 
 from bol.config import REPO_ROOT
-from bol.world.scene import SceneEntity, SceneManifest, WalkGrid, load_manifest
+from bol.game.settings import Language
+from bol.world.scene import SceneEntity, SceneManifest, WalkGrid, load_manifest, load_names
 
-from .conftest import tiny_scene
+from .conftest import game_scene, tiny_scene
 
 
 def test_committed_manifest_is_valid() -> None:
@@ -66,3 +69,18 @@ def test_segment_cannot_squeeze_between_diagonal_cells() -> None:
     # Two blocked cells touching at a corner: the exact diagonal through that corner is refused.
     grid = WalkGrid(origin=(0, 0), cell_size=1, width=2, height=2, rows=["#.", ".#"])
     assert not grid.segment_walkable(0.5, 0.5, 1.5, 1.5)
+
+
+def test_every_thing_to_find_is_named_in_every_language() -> None:
+    scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
+    names = load_names(REPO_ROOT / "assets" / "names.json")
+    things = {e.id for e in (*scene.objects, *scene.places)}
+    assert names.keys() == things
+    for translations in names.values():
+        assert translations.keys() == set(get_args(Language)) - {"en"}
+
+
+def test_what_has_no_translation_keeps_its_name() -> None:
+    scene = game_scene().named({"obj_key": {"fr": "une clé"}}, "fr")
+    assert [o.description for o in scene.objects] == ["une clé", "a lamp"]
+    assert [p.description for p in scene.places] == ["the well"]

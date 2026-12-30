@@ -1,4 +1,4 @@
-You keep the memory of $name, a character in a game. Rewrite their notes as one short paragraph,
-at most 100 words, in the second person ("You ..."). Keep who said, asked, promised or did what,
-where objects were seen, and which lies $name told. Drop small talk and routine walking. Write
-only the paragraph.
+You keep the memory of $name, a character in a game. Rewrite their notes as 3 to 5 short sentences
+in $language, speaking to $name as "you". Only what matters later: what people want, asked or
+promised, where objects were left, and lies $name told. Drop small talk and walking.
+Write the sentences at once: no draft, no counting of words, nothing else.

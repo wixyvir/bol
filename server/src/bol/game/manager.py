@@ -9,7 +9,8 @@ from bol.bots.crew import BotService
 from bol.config import Settings
 from bol.game.ids import new_id
 from bol.game.room import Clock, GameRules, MovementRules, Room
-from bol.world.scene import SceneManifest
+from bol.game.settings import GameSettings, RoomTheme
+from bol.world.scene import Names, SceneManifest
 
 log = logging.getLogger(__name__)
 
@@ -31,23 +32,26 @@ class RoomManager:
         scene: SceneManifest,
         clock: Clock = time.monotonic,
         bots: BotService | None = None,
+        names: Names | None = None,
     ) -> None:
         self._bots = bots
         self._settings = settings
         self._scene = scene
+        self._names = names or {}
         self._clock = clock
         self._rooms: dict[str, Room] = {}
         self._janitor: asyncio.Task[None] | None = None
 
-    def create(self) -> Room:
+    def create(self, theme: RoomTheme | None = None) -> Room:
         if len(self._rooms) >= self._settings.max_rooms:
             raise TooManyRoomsError
         room_id = new_id(ROOM_ID_LENGTH)
         while room_id in self._rooms:
             room_id = new_id(ROOM_ID_LENGTH)
+        theme = theme or RoomTheme()
         room = Room(
             id=room_id,
-            scene=self._scene,
+            scene=self._scene.named(self._names, theme.language),
             rules=MovementRules(
                 max_speed=self._settings.max_speed,
                 tolerance=self._settings.speed_tolerance,
@@ -63,6 +67,8 @@ class RoomManager:
             max_humans=self._settings.max_humans,
             tick_hz=self._settings.tick_hz,
             clock=self._clock,
+            theme=theme,
+            settings=GameSettings(bot_count=self._settings.bot_count if self._bots else 0),
         )
         if self._bots is not None:
             self._bots.attach(room)

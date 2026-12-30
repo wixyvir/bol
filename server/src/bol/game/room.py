@@ -13,12 +13,13 @@ import random
 import secrets
 import time
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from bol.game.goals import MIN_PLAYERS_FOR_PLAYER_GOALS, Goal, assign_goals
 from bol.game.ids import new_id
 from bol.game.round import Round
+from bol.game.settings import GameSettings, RoomTheme, Tone
 from bol.game.state import RoundState
 from bol.net.protocol import (
     BotDebugMsg,
@@ -37,6 +38,7 @@ from bol.net.protocol import (
     PlayerLeftMsg,
     RoundMsg,
     ServerMessage,
+    SettingsMsg,
     SnapshotMsg,
     Standing,
     WelcomeMsg,
@@ -71,12 +73,23 @@ class Outbox(Protocol):
 class Bots(Protocol):
     """The room's bots. Implemented in :mod:`bol.bots.crew`; the room only says when."""
 
-    def enter(self) -> None:
-        """A round is about to start: join the room with :meth:`Room.add_bot`."""
+    @property
+    def max_count(self) -> int: ...
+
+    def leave(self) -> None:
+        """Last round's bots go, with :meth:`Room.remove_bot`."""
         ...
 
-    def start(self, goals: Collection[Goal]) -> None:
-        """The round starts. ``goals`` are the humans' goals, without their owners."""
+    def prepare(
+        self, bot_ids: Sequence[str], goals: Collection[Goal], ready: Callable[[], None]
+    ) -> None:
+        """Invent characters, which takes a while, and join as ``bot_ids`` with
+        :meth:`Room.add_bot`; then call ``ready``. Must always get there unless stopped.
+        ``goals`` are the humans' goals, without their owners."""
+        ...
+
+    def start(self) -> None:
+        """The round starts."""
         ...
 
     def step(self) -> None:
@@ -174,6 +187,8 @@ class Room:
     clock: Clock = time.monotonic
     game: GameRules = field(default_factory=GameRules)
     rng: random.Random = field(default_factory=random.Random)
+    theme: RoomTheme = field(default_factory=RoomTheme)
+    settings: GameSettings = field(default_factory=GameSettings)
     bots: Bots | None = None
     players: dict[str, Player] = field(default_factory=dict[str, Player])
     """Everyone in the room, humans and bots."""
@@ -240,8 +255,11 @@ class Room:
 
         self._welcome(player)
         self._broadcast(PlayerJoinedMsg(player=player.info(self.host_id)), exclude=player.id)
+        self._send_settings(player)
         if self.round.playing:
             self._join_round(player)
+        elif self.state is RoundState.GENERATING:
+            self.round.come_back(player.id, player.name)  # goals are handed out at the start
         outbox.send(self._round_msg())
         # %r escapes control characters, so user input can never forge log lines.
         log.info("room %s: %r joined as %s (%d players)", self.id, name, player.id, len(self))
@@ -252,6 +270,7 @@ class Room:
         player.outbox = outbox
         player.last_seq = -1  # the new client counts its moves from the start
         self._welcome(player)
+        self._send_settings(player)
         if self.round.playing:
             self._send_goal(player, "assigned")
         outbox.send(self._round_msg())
@@ -285,6 +304,8 @@ class Room:
             del self._seats[player.resume_token]  # nothing to come back to
         if self.host_id == player_id:
             self.host_id = next((p.id for p in self.humans), None)
+            if self.host_id is not None:
+                self._send_settings(self.players[self.host_id])  # now with the character ideas
         if not self.humans:
             self.empty_since = self.clock()
         self._broadcast(PlayerLeftMsg(player_id=player_id, new_host_id=self.host_id))
@@ -292,10 +313,16 @@ class Room:
         self._check_round_end()
         log.info("room %s: %s left (%d players)", self.id, player_id, len(self))
 
-    def add_bot(self, name: str, outbox: Outbox, position: tuple[float, float, float]) -> Player:
+    def add_bot(
+        self,
+        name: str,
+        outbox: Outbox,
+        position: tuple[float, float, float],
+        bot_id: str | None = None,
+    ) -> Player:
         """Add a bot. It counts neither as host nor towards ``max_humans``."""
         bot = Player(
-            id=new_id(8),
+            id=bot_id or new_id(8),
             resume_token="",
             name=self._unique_name(name),
             outbox=outbox,
@@ -378,34 +405,92 @@ class Room:
         player.budget -= distance
         return True
 
+    # ------------------------------------------------------------------ settings
+
+    def configure(
+        self,
+        player_id: str,
+        tones: Sequence[Tone],
+        bot_count: int,
+        characters: Sequence[str],
+    ) -> bool:
+        """Host only: set up the next round."""
+        player = self.players[player_id]
+        if player_id != self.host_id:
+            return self._refuse(player, "not_host", "only the host can change the settings")
+        if self.state in (RoundState.GENERATING, RoundState.PLAYING):
+            return self._refuse(player, "round_running", "the round is already running")
+        self.settings = GameSettings(
+            tuple(dict.fromkeys(tones)), min(bot_count, self._max_bots), tuple(characters)
+        )
+        for p in self.humans:
+            self._send_settings(p)
+        return True
+
+    @property
+    def _max_bots(self) -> int:
+        return self.bots.max_count if self.bots is not None else 0
+
+    def _send_settings(self, player: Player) -> None:
+        settings = self.settings
+        player.outbox.send(
+            SettingsMsg(
+                language=self.theme.language,
+                context=self.theme.context,
+                tones=list(settings.tones),
+                bot_count=settings.bot_count,
+                max_bots=self._max_bots,
+                characters=list(settings.characters) if player.id == self.host_id else [],
+            )
+        )
+
     # ------------------------------------------------------------------ round
 
     def start_round(self, player_id: str) -> bool:
-        """Host only. Puts everyone and everything back in place and deals secret goals."""
+        """Host only. Deals secret goals, and starts once the bots are ready."""
         player = self.players[player_id]
         if player_id != self.host_id:
             return self._refuse(player, "not_host", "only the host can start the round")
-        if self.round.playing:
+        if self.state in (RoundState.GENERATING, RoundState.PLAYING):
             return self._refuse(player, "round_running", "the round is already running")
         if self.bots is not None:
-            self.bots.enter()  # before the goals: a bot can be someone's target
-        names = self._names()
+            self.bots.leave()
+        # Bots get their ids now and their names later: a bot can be someone's target.
+        bot_ids = [new_id(8) for _ in range(min(self.settings.bot_count, self._max_bots))]
+        names = self._names() | dict.fromkeys(bot_ids, "someone")
         goals = assign_goals([p.id for p in self.humans], names, self.scene, self.rng)
         if not goals:
             return self._refuse(player, "no_goals", "this scene has nothing to find")
 
-        self.round.start(goals, names, self.clock())
+        self.round.prepare(goals, names)
         self._seats = {p.resume_token: p.id for p in self.humans}
+        if self.bots is not None and bot_ids:
+            self._broadcast(self._round_msg())
+            self.bots.prepare(bot_ids, goals.values(), self._begin)
+        else:
+            self._begin()
+        return True
+
+    def _begin(self) -> None:
+        """Everyone is ready: put them and everything back in place, and play."""
+        names = self._names()
+        for player_id, goal in self.round.goals.items():
+            if goal.kind == "player" and goal.target_id in names:
+                self.round.goals[player_id] = replace(goal, description=names[goal.target_id])
         self.objects = self._objects_at_start()
+        for p in self.humans:
+            if p.id not in self.round.goals:  # joined while the characters were invented
+                self._deal_goal(p)
+        self.round.play(self.clock())
         self._broadcast(self._round_msg())
         spawns = self.rng.sample(self.scene.spawns, len(self.scene.spawns))
         for n, p in enumerate(self.humans):
             self._respawn(p, spawns[n % len(spawns)].position)
             self._send_goal(p, "assigned")
         if self.bots is not None:
-            self.bots.start(goals.values())
+            self.bots.start()
+        self._replace_lost_goals()  # a target may have left while the characters were invented
         log.info("room %s: round started with %d players", self.id, len(self))
-        return True
 
     def _objects_at_start(self) -> dict[str, WorldObject]:
         return {o.id: WorldObject(o.id, o.position) for o in self.scene.objects}

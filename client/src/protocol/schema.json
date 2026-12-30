@@ -102,6 +102,55 @@
       "title": "ChatMsg",
       "type": "object"
     },
+    "ConfigureMsg": {
+      "additionalProperties": false,
+      "description": "The host sets up the next round, any time none is running.",
+      "properties": {
+        "type": {
+          "const": "configure",
+          "default": "configure",
+          "type": "string"
+        },
+        "tones": {
+          "items": {
+            "enum": [
+              "fun",
+              "scary",
+              "mysterious",
+              "absurd",
+              "dramatic",
+              "romantic",
+              "melancholic",
+              "violent"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bot_count": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "characters": {
+          "description": "Ideas for characters; the others are invented",
+          "items": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "tones",
+        "bot_count",
+        "characters"
+      ],
+      "title": "ConfigureMsg",
+      "type": "object"
+    },
     "CorrectionMsg": {
       "additionalProperties": false,
       "description": "The client must snap to this pose: its ``move`` was rejected, or a round starts.",
@@ -229,7 +278,8 @@
             "not_host",
             "round_running",
             "no_goals",
-            "rate_limited"
+            "rate_limited",
+            "no_new_characters"
           ],
           "type": "string"
         },
@@ -691,6 +741,75 @@
       "title": "SayMsg",
       "type": "object"
     },
+    "SettingsMsg": {
+      "additionalProperties": false,
+      "description": "What the room and its next round are about, sent on joining and on every change.",
+      "properties": {
+        "type": {
+          "const": "settings",
+          "default": "settings",
+          "type": "string"
+        },
+        "language": {
+          "description": "What the bots speak",
+          "enum": [
+            "en",
+            "fr",
+            "es",
+            "de",
+            "it",
+            "pt",
+            "nl"
+          ],
+          "type": "string"
+        },
+        "context": {
+          "description": "The story of the room; empty for none",
+          "type": "string"
+        },
+        "tones": {
+          "items": {
+            "enum": [
+              "fun",
+              "scary",
+              "mysterious",
+              "absurd",
+              "dramatic",
+              "romantic",
+              "melancholic",
+              "violent"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bot_count": {
+          "type": "integer"
+        },
+        "max_bots": {
+          "description": "0 when this server has no bots",
+          "type": "integer"
+        },
+        "characters": {
+          "description": "The host's ideas. Empty for everyone else",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "language",
+        "context",
+        "tones",
+        "bot_count",
+        "max_bots",
+        "characters"
+      ],
+      "title": "SettingsMsg",
+      "type": "object"
+    },
     "SnapshotMsg": {
       "additionalProperties": false,
       "description": "Authoritative poses of every player and object, broadcast every tick.",
@@ -829,7 +948,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 4,
+          "default": 5,
           "type": "integer"
         },
         "room_id": {
@@ -883,11 +1002,12 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v4. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v5. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
         "mapping": {
+          "configure": "#/$defs/ConfigureMsg",
           "drop": "#/$defs/DropMsg",
           "interact": "#/$defs/InteractMsg",
           "join": "#/$defs/JoinMsg",
@@ -904,6 +1024,9 @@
         },
         {
           "$ref": "#/$defs/MoveMsg"
+        },
+        {
+          "$ref": "#/$defs/ConfigureMsg"
         },
         {
           "$ref": "#/$defs/StartMsg"
@@ -934,6 +1057,7 @@
           "player_joined": "#/$defs/PlayerJoinedMsg",
           "player_left": "#/$defs/PlayerLeftMsg",
           "round": "#/$defs/RoundMsg",
+          "settings": "#/$defs/SettingsMsg",
           "snapshot": "#/$defs/SnapshotMsg",
           "welcome": "#/$defs/WelcomeMsg"
         },
@@ -954,6 +1078,9 @@
         },
         {
           "$ref": "#/$defs/CorrectionMsg"
+        },
+        {
+          "$ref": "#/$defs/SettingsMsg"
         },
         {
           "$ref": "#/$defs/RoundMsg"

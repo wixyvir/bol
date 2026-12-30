@@ -9,13 +9,16 @@ html, body, #app { margin: 0; height: 100%; overflow: hidden; background: #a9d3f
 
 .stage { position: fixed; inset: 0; }
 .stage canvas { display: block; }
-.labels { position: absolute; inset: 0; pointer-events: none; }
+/* Isolated: name tags get their own z-index, which must not lift them above speech bubbles. */
+.labels { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 
 .screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(#a9d3f0, #6b9e4c); z-index: 10; }
 .hud .screen { background: rgb(0 0 0 / 0.45); }
 .panel { background: var(--panel); padding: 2rem 2.5rem; border-radius: 14px; width: min(26rem, 92vw); box-shadow: 0 10px 30px rgb(0 0 0 / 0.2); }
 .panel h1 { margin: 0 0 0.5rem; letter-spacing: 0.15em; }
 .panel form { display: flex; gap: 0.5rem; }
+.panel form.create { flex-direction: column; align-items: stretch; gap: 0.9rem; }
+.panel form.create button { align-self: flex-start; }
 .panel input { flex: 1; font: inherit; padding: 0.55rem 0.7rem; border: 1px solid #bbb; border-radius: 8px; }
 
 button, .button { font: inherit; padding: 0.55rem 1rem; border: 0; border-radius: 8px; background: var(--accent); color: white; cursor: pointer; text-decoration: none; display: inline-block; }
@@ -52,8 +55,14 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .chat-log { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; overflow-wrap: anywhere; display: grid; gap: 0.15rem; }
 .chat-log .self strong { color: #3b6e2a; }
 .chat input { width: 100%; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 6px; }
-.bubble { background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
-.bubble.thinking { color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }
+.bubbles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.bubble { position: absolute; top: 0; left: 0; background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
+.bubble.thinking::after { content: "…"; display: block; color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }
+/* Who speaks, when the bubble is not right above them. Out of the flow: it must not change the size. */
+.bubble::before { position: absolute; bottom: calc(100% - 0.35rem); left: 0.4rem; max-width: calc(100% - 0.8rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #1d2a1f; color: white; font-size: 0.7rem; font-weight: 600; line-height: 1.1rem; padding: 0 0.4rem; border-radius: 6px; }
+.bubble[data-show="name"]::before { content: attr(data-who); }
+.bubble[data-show="left"]::before { content: "◂ " attr(data-who); }
+.bubble[data-show="right"]::before { content: attr(data-who) " ▸"; left: auto; right: 0.4rem; }
 @keyframes thinking { from { opacity: 0.45; } to { opacity: 1; } }
 
 .card.debug { top: 12px; right: 12px; width: min(20rem, 30vw); max-height: calc(100vh - 24px); overflow-y: auto; font-size: 0.75rem; display: grid; gap: 0.6rem; background: rgb(24 30 26 / 0.85); color: #e6efe4; }
@@ -78,3 +87,28 @@ button.secondary { background: #e3eadf; color: #3b5a2e; }
 .nametag { font-size: 0.8rem; font-weight: 600; color: white; background: rgb(0 0 0 / 0.5); padding: 0.1rem 0.45rem; border-radius: 6px; white-space: nowrap; }
 .nametag.self { background: rgb(79 138 58 / 0.8); }
 .nametag .bot { font-size: 0.65rem; padding: 0 0.25rem; border-radius: 3px; }
+
+.field { display: grid; gap: 0.25rem; }
+.field > span { font-weight: 600; font-size: 0.9rem; }
+.field small { color: #555; }
+textarea, select { font: inherit; padding: 0.45rem 0.6rem; border: 1px solid #bbb; border-radius: 8px; width: 100%; background: white; color: inherit; }
+textarea { resize: vertical; max-height: 12rem; }
+.context { margin: 0; font-style: italic; overflow-wrap: anywhere; overflow-y: auto; }
+.panel .context { margin-bottom: 1rem; padding-left: 0.7rem; border-left: 3px solid var(--accent); max-height: 9rem; }
+.card.room { max-width: 17rem; }
+.card.room .context { max-height: 5.2rem; font-size: 0.8rem; color: #444; }
+.players.many { grid-template-columns: 1fr 1fr; column-gap: 0.6rem; font-size: 0.8rem; }
+
+.settings { width: min(25rem, 36vw); text-align: left; margin-bottom: 0.7rem; }
+.settings p { margin: 0; }
+.settings-form { display: grid; gap: 0.6rem; }
+.card.round[data-state="playing"] .settings, .card.round[data-state="generating"] .settings { display: none; }
+.settings > p { text-align: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.chip { padding: 0.2rem 0.6rem; font-size: 0.8rem; border-radius: 99px; background: #e3eadf; color: #3b5a2e; }
+.chip[aria-pressed="true"] { background: var(--accent); color: white; }
+.chip:disabled { cursor: default; opacity: 0.45; }
+.settings input[type="range"] { width: 100%; accent-color: var(--accent); }
+.settings summary { cursor: pointer; font-weight: 600; }
+.settings details p { margin: 0.3rem 0; font-size: 0.8rem; color: #555; }
+.generating { font-weight: 600; animation: thinking 1s ease-in-out infinite alternate; }

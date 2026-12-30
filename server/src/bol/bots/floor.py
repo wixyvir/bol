@@ -1,8 +1,9 @@
 """Who may speak to whom, and when: bots leave people time to read, and take turns.
 
 People read slowly and type even more slowly, while several bots can answer in a second. So a
-bot that has something to say waits until every human who would hear it has read the last line,
-is not typing, and is not in the middle of a conversation with another bot.
+bot that has something to say waits until the human it talks to, or everyone near if it talks to
+nobody in particular, has read the last line, is not typing, and is not in the middle of a
+conversation with another bot. Answers to a human go first.
 """
 
 import math
@@ -28,6 +29,8 @@ class Turn:
     """When the human should have read its last line."""
     until: float
     """When other bots may speak up."""
+    asked: bool = False
+    """The human waits for the bot, not the other way round."""
 
 
 class Floor:
@@ -35,30 +38,42 @@ class Floor:
         self._room = room
         self._pace = pace
         self._turns: dict[str, Turn] = {}
-        self._queue: list[str] = []
-        """Bots with something to say, first come first served."""
+        self._queue: dict[str, set[str]] = {}
+        """Bots with something to say and the humans it is for, first come first served."""
 
-    def may_speak(self, bot: Player, now: float) -> bool:
-        """Whether it is the bot's turn. Asking puts it in the queue."""
-        if bot.id not in self._queue:
-            self._queue.append(bot.id)
-        humans = self._listeners(bot)
-        for human in humans:
+    def may_speak(self, bot: Player, to: str | None, answer: bool, now: float) -> bool:
+        """Whether it is the bot's turn. Asking puts it in the queue.
+
+        Only who a line is for has to be free, or everyone in earshot if it is for nobody in
+        particular. Otherwise two people side by side, each waiting for another bot, would keep
+        both bots silent. An ``answer`` does not queue: it only waits for people to read and type.
+        """
+        audience = self._audience(bot, to)
+        for human in audience:
             if human.typing_until > now:
                 return False
             turn = self._turns.get(human.id)
-            if turn and now < (turn.read_at if turn.bot_id == bot.id else turn.until):
+            mine = turn is not None and (answer or turn.bot_id == bot.id)
+            if turn and now < (turn.read_at if mine else turn.until):
                 return False
-        ids = {h.id for h in humans}
-        for earlier in self._queue[: self._queue.index(bot.id)]:
-            other = self._room.players.get(earlier)
-            if other and ids & {h.id for h in self._listeners(other)}:
+        if answer:
+            return True
+        ids = {h.id for h in audience}
+        self._queue[bot.id] = ids  # a bot that asks again keeps its place
+        for earlier, wanted in self._queue.items():
+            if earlier == bot.id:
+                break
+            if earlier in self._room.players and ids & wanted:
                 return False
         return True
 
+    def taken(self, human_id: str, now: float) -> bool:
+        """Someone is talking with this human already."""
+        turn = self._turns.get(human_id)
+        return turn is not None and now < turn.until
+
     def leave_queue(self, bot: Player) -> None:
-        if bot.id in self._queue:
-            self._queue.remove(bot.id)
+        self._queue.pop(bot.id, None)
 
     def spoke(
         self, bot: Player, to: str | None, length: int, wants_reply: bool, now: float
@@ -70,15 +85,19 @@ class Floor:
         for human in self._listeners(bot):
             until = end if human.id == to else read_at
             current = self._turns.get(human.id)
-            if human.id == to or current is None or current.until <= until:
+            answered = current is not None and current.asked and current.bot_id == bot.id
+            if human.id == to or answered or current is None or current.until <= until:
                 self._turns[human.id] = Turn(bot.id, read_at, until)
         return end
 
     def asked(self, human: Player, bot: Player, now: float) -> None:
         """A human talks to a bot: they picked who speaks next."""
-        self._turns[human.id] = Turn(bot.id, now, now + ANSWER_WAIT_S)
+        self._turns[human.id] = Turn(bot.id, now, now + ANSWER_WAIT_S, asked=True)
         self.leave_queue(bot)
-        self._queue.insert(0, bot.id)
+
+    def _audience(self, bot: Player, to: str | None) -> list[Player]:
+        listeners = self._listeners(bot)
+        return [h for h in listeners if h.id == to] or listeners
 
     def _listeners(self, bot: Player) -> list[Player]:
         x, _, z = bot.position

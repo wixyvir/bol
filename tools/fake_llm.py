@@ -24,7 +24,41 @@ from fastapi import FastAPI
 LATENCY_S = 0.6
 SMALL_TALK = ["Nice weather for a secret.", "Did you hear that?", "I was here first, you know."]
 
+FIRST = ["Zo", "Bel", "Kor", "Mi", "Tan", "Ru"]
+LAST = ["ra", "vin", "dle", "sha", "bo", "lette"]
+
 app = FastAPI()
+
+
+def invent(brief: str, rng: random.Random) -> list[tuple[str, dict[str, Any]]]:
+    """A cast, given the numbered lines written by ``bol.bots.casting``."""
+    numbers = [int(n) for n in re.findall(r"^(\d+)\. ", brief, re.MULTILINE)]
+    names = rng.sample([a + b for a in FIRST for b in LAST], len(numbers))
+    characters = [
+        {
+            "number": number,
+            "name": name,
+            "role": "someone made up on the spot",
+            "backstory": f"{name} came out of a random number generator.",
+            "traits": ["random"],
+            "honesty": rng.choice(["honest", "evasive", "deceitful"]),
+            "tie": f"You owe {names[n - 1]} a coin.",
+            "tie_other_side": f"{name} owes you a coin.",
+            "speaking_style": "In set phrases.",
+            "motive": "You were told to.",
+        }
+        for n, (number, name) in enumerate(zip(numbers, names, strict=True))
+    ]
+    return [
+        (
+            "cast",
+            {
+                "setting": "A gaming table.",
+                "story": "The dice have been rolled.",
+                "characters": characters,
+            },
+        )
+    ]
 
 
 def decide(situation: str, rng: random.Random) -> list[tuple[str, dict[str, Any]]]:
@@ -63,16 +97,16 @@ def decide(situation: str, rng: random.Random) -> list[tuple[str, dict[str, Any]
 async def chat_completions(body: dict[str, Any]) -> dict[str, Any]:
     await asyncio.sleep(LATENCY_S)
     message: dict[str, Any] = {"role": "assistant", "content": ""}
-    if body.get("tools"):
+    if tools := body.get("tools"):
+        request = body["messages"][-1]["content"]
+        answer = invent if tools[0]["function"]["name"] == "cast" else decide
         message["tool_calls"] = [
             {
                 "id": f"call{n}",
                 "type": "function",
                 "function": {"name": name, "arguments": json.dumps(arguments)},
             }
-            for n, (name, arguments) in enumerate(
-                decide(body["messages"][-1]["content"], random.Random())
-            )
+            for n, (name, arguments) in enumerate(answer(request, random.Random()))
         ]
     else:
         message["content"] = "You remember very little of it."
