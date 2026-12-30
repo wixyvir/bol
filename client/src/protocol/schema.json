@@ -586,7 +586,7 @@
           "type": "string"
         },
         "position": {
-          "description": "World position [x, y, z] in metres",
+          "description": "Where it lies, or was picked up when somebody carries it",
           "maxItems": 3,
           "minItems": 3,
           "type": "array",
@@ -880,7 +880,7 @@
     },
     "SnapshotMsg": {
       "additionalProperties": false,
-      "description": "Authoritative poses of every player and object, broadcast every tick.",
+      "description": "Authoritative poses of every player, broadcast every tick.",
       "properties": {
         "type": {
           "const": "snapshot",
@@ -899,20 +899,13 @@
             "$ref": "#/$defs/EntityState"
           },
           "type": "array"
-        },
-        "objects": {
-          "items": {
-            "$ref": "#/$defs/ObjectState"
-          },
-          "type": "array"
         }
       },
       "required": [
         "type",
         "tick",
         "server_time",
-        "entities",
-        "objects"
+        "entities"
       ],
       "title": "SnapshotMsg",
       "type": "object"
@@ -1046,7 +1039,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "default": 6,
+          "default": 7,
           "type": "integer"
         },
         "room_id": {
@@ -1108,9 +1101,32 @@
       ],
       "title": "WelcomeMsg",
       "type": "object"
+    },
+    "WorldMsg": {
+      "additionalProperties": false,
+      "description": "Where every object is, sent on joining and on every change.",
+      "properties": {
+        "type": {
+          "const": "world",
+          "default": "world",
+          "type": "string"
+        },
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/ObjectState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "objects"
+      ],
+      "title": "WorldMsg",
+      "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v6. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v7. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {
@@ -1176,7 +1192,8 @@
           "round": "#/$defs/RoundMsg",
           "settings": "#/$defs/SettingsMsg",
           "snapshot": "#/$defs/SnapshotMsg",
-          "welcome": "#/$defs/WelcomeMsg"
+          "welcome": "#/$defs/WelcomeMsg",
+          "world": "#/$defs/WorldMsg"
         },
         "propertyName": "type"
       },
@@ -1192,6 +1209,9 @@
         },
         {
           "$ref": "#/$defs/SnapshotMsg"
+        },
+        {
+          "$ref": "#/$defs/WorldMsg"
         },
         {
           "$ref": "#/$defs/CorrectionMsg"

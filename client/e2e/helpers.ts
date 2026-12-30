@@ -61,6 +61,14 @@ export class Player {
     return found && [found.position[0], found.position[2]];
   }
 
+  /** Where the server last said an object is; every round starts with them somewhere else. */
+  objectAt(id: string): Point {
+    const world = this.messages.filter((m) => m.type === "world").at(-1);
+    const found = world?.objects.find((o) => o.id === id);
+    if (!found) throw new Error(`nobody said where ${id} is`);
+    return [found.position[0], found.position[2]];
+  }
+
   position(): Point {
     const me = this.snapshot?.entities.find((e) => e.id === this.id);
     if (!me) throw new Error("no snapshot yet");
@@ -70,7 +78,7 @@ export class Player {
   /** Walk with the real keys along a path on the walkable grid, until ``range`` from the goal. */
   async walkTo(goal: Point, range: number): Promise<void> {
     const held = new Set<string>();
-    const deadline = Date.now() + 45_000;
+    const deadline = Date.now() + 90_000;
     while (distance(this.position(), goal) > range) {
       if (Date.now() > deadline) throw new Error(`stuck at ${this.position()} on the way to ${goal}`);
       // Plan again from where we are: software rendering runs at a few frames per second, so
@@ -98,9 +106,9 @@ export class Player {
     const wanted = await this.page.locator(".goal strong").innerText();
     const object = scene.objects.find((o) => o.description === wanted);
     const place = scene.places.find((p) => p.description === wanted);
-    const target = object ?? place;
-    if (!target) throw new Error(`unknown goal ${wanted}`);
-    await this.walkTo([target.position[0], target.position[2]], place ? place.radius - 0.5 : 1);
+    if (object) await this.walkTo(this.objectAt(object.id), 1);
+    else if (place) await this.walkTo([place.position[0], place.position[2]], place.radius - 0.5);
+    else throw new Error(`unknown goal ${wanted}`);
     await expect(this.page.locator(".prompt")).toContainText(`${wanted}`);
     await this.page.keyboard.press("KeyE");
   }

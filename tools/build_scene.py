@@ -1,7 +1,8 @@
 """Build ``assets/scene.json`` (the scene manifest) from ``assets/scene.glb``.
 
-Reads nodes by naming convention (see ``make_placeholder_scene.py``) and rasterises the
-``walk_*`` meshes into a top-down walkability grid. The server validates the output with
+Reads nodes by naming convention (see ``make_scene.py``) and rasterises the ``walk_*`` meshes into
+a top-down walkability grid, and the ``wall_*`` meshes into a grid of what blocks sight. The build
+fails when something cannot be reached from the spawn points. The server validates the output with
 ``bol.world.scene.SceneManifest`` before writing, so a broken export fails here, not at runtime.
 
 Usage: ``uv run --project server --group tools python tools/build_scene.py [--cell 0.5]``
@@ -18,10 +19,13 @@ import numpy.typing as npt
 import pygltflib as gl
 from gltf_io import FloatArray, mesh_triangles, world_matrices
 
+from bol.world.navigation import Navigator
 from bol.world.scene import PlaceEntity, SceneEntity, SceneManifest, WalkGrid
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 DEFAULT_PLACE_RADIUS = 2.0
+REACH_M = 1.2
+"""How close a bot walks up to an object before taking it."""
 
 
 def rasterize(tris: FloatArray, cell: float) -> WalkGrid:
@@ -34,6 +38,8 @@ def rasterize(tris: FloatArray, cell: float) -> WalkGrid:
     walk = np.zeros((height, width), dtype=bool)
 
     for a, b, c in xz:
+        if abs(np.linalg.det(np.array([b - a, c - a]))) < 1e-9:
+            continue  # upright: seen from above, it covers nothing
         tmin, tmax = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
         i0, j0 = np.floor((tmin - origin) / cell - 0.5).astype(int)
         i1, j1 = np.ceil((tmax - origin) / cell - 0.5).astype(int)
@@ -46,14 +52,44 @@ def rasterize(tris: FloatArray, cell: float) -> WalkGrid:
         inside = _inside_triangle(px, pz, a, b, c)
         walk[j0 : j1 + 1, i0 : i1 + 1] |= inside
 
-    rows = ["".join("#" if v else "." for v in row) for row in walk]
     return WalkGrid(
         origin=(float(origin[0]), float(origin[1])),
         cell_size=cell,
         width=width,
         height=height,
-        rows=rows,
+        rows=_rows(walk),
     )
+
+
+def _rows(free: npt.NDArray[np.bool_]) -> list[str]:
+    return ["".join("#" if v else "." for v in row) for row in free]
+
+
+def see_through(walls: list[FloatArray], walk: WalkGrid) -> WalkGrid | None:
+    """The cells of the walkable grid that no wall covers."""
+    if not walls:
+        return None
+    cell = walk.cell_size
+    solid = rasterize(np.concatenate(walls), cell)
+    di = round((solid.origin[0] - walk.origin[0]) / cell)
+    dj = round((solid.origin[1] - walk.origin[1]) / cell)
+    free = np.ones((walk.height, walk.width), dtype=bool)
+    for j, row in enumerate(solid.rows):
+        for i, c in enumerate(row):
+            if c == "#" and 0 <= i + di < walk.width and 0 <= j + dj < walk.height:
+                free[j + dj, i + di] = False
+    return walk.model_copy(update={"rows": _rows(free)})
+
+
+def check_reachable(scene: SceneManifest) -> None:
+    navigator = Navigator(scene)
+    x, _, z = scene.spawns[0].position
+    targets = [(e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.spots)]
+    targets += [(p, p.radius - 0.5) for p in scene.places]
+    for entity, within in targets:
+        at = (entity.position[0], entity.position[2])
+        if navigator.find_path((x, z), at, within) is None:
+            raise SystemExit(f"{entity.id} cannot be reached from {scene.spawns[0].id}")
 
 
 def _inside_triangle(
@@ -81,6 +117,8 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         raise SystemExit(f"cannot read {glb}")
     worlds = world_matrices(gltf)
     walk: list[FloatArray] = []
+    walls: list[FloatArray] = []
+    spots: list[SceneEntity] = []
     spawns: list[SceneEntity] = []
     objects: list[SceneEntity] = []
     places: list[PlaceEntity] = []
@@ -93,6 +131,10 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         description = str(extras.get("description", ""))
         if node_name.startswith("walk_") and node.mesh is not None:
             walk.append(mesh_triangles(gltf, node.mesh, m))
+        elif node_name.startswith("wall_") and node.mesh is not None:
+            walls.append(mesh_triangles(gltf, node.mesh, m))
+        elif node_name.startswith("spot_"):
+            spots.append(SceneEntity(id=node_name, position=pos))
         elif node_name.startswith("spawn_"):
             spawns.append(SceneEntity(id=node_name, position=pos))
         elif node_name.startswith("obj_"):
@@ -107,6 +149,7 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
                     radius=float(radius)
                     if isinstance(radius, int | float)
                     else DEFAULT_PLACE_RADIUS,
+                    goal=extras.get("goal") is not False,
                 )
             )
 
@@ -114,20 +157,24 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         raise SystemExit("the scene has no walk_* mesh")
     grid = rasterize(np.concatenate(walk), cell)
     key = lambda e: e.id  # noqa: E731
-    return SceneManifest(
+    scene = SceneManifest(
         name=name,
         grid=grid,
+        sight=see_through(walls, grid),
         spawns=sorted(spawns, key=key),
         objects=sorted(objects, key=key),
         places=sorted(places, key=key),
+        spots=sorted(spots, key=key),
     )
+    check_reachable(scene)
+    return scene
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--glb", type=Path, default=ASSETS / "scene.glb")
     parser.add_argument("--out", type=Path, default=ASSETS / "scene.json")
-    parser.add_argument("--name", default="meadow")
+    parser.add_argument("--name", default="woods")
     parser.add_argument("--cell", type=float, default=0.5, help="grid cell size in metres")
     args = parser.parse_args()
     manifest = build(args.glb, args.name, args.cell)
@@ -136,7 +183,8 @@ def main() -> None:
     print(
         f"wrote {args.out}: {manifest.grid.width}x{manifest.grid.height} grid "
         f"({walkable} walkable), {len(manifest.spawns)} spawns, "
-        f"{len(manifest.objects)} objects, {len(manifest.places)} places"
+        f"{len(manifest.objects)} objects, {len(manifest.places)} places, "
+        f"{len(manifest.spots)} spots"
     )
 
 

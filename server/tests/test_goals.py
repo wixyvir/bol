@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from bol.game.goals import assign_goals
+from bol.game.goals import assign_goals, possible_goals
 
 from .conftest import game_scene, tiny_scene
 
@@ -45,3 +45,10 @@ def test_taken_targets_are_skipped_and_goals_can_run_out() -> None:
     taken = {"obj_lamp", "obj_key", "place_well"}
     solo = {"a": "Ana"}
     assert assign_goals(["a"], solo, game_scene(), random.Random(1), taken) == {}
+
+
+def test_landmarks_are_never_goals() -> None:
+    scene = game_scene()
+    well = scene.places[0].model_copy(update={"goal": False})
+    scene = scene.model_copy(update={"places": [well]})
+    assert possible_goals("ana", {"ana": "Ana"}, scene)["place"] == []

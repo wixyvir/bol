@@ -14,8 +14,9 @@ from bol.net.protocol import (
     GoalMsg,
     InteractionMsg,
     RoundMsg,
-    SnapshotMsg,
+    WorldMsg,
 )
+from bol.world.scene import SceneEntity
 
 from .conftest import FakeClock, FakeOutbox, game_scene
 
@@ -427,13 +428,46 @@ def test_carry_and_drop(clock: FakeClock) -> None:
 
     t.put("Ana", 3.5, 3.5)
     t.room.step()
-    lamp = next(o for o in t.out["Ben"].of_type(SnapshotMsg)[-1].objects if o.id == "obj_lamp")
-    assert (lamp.held_by, lamp.position) == (ana.id, ana.position)
+    lamp = next(o for o in t.out["Ben"].of_type(WorldMsg)[-1].objects if o.id == "obj_lamp")
+    assert lamp.held_by == ana.id
 
     t.room.drop(ana.id)
     assert t.room.objects["obj_lamp"].held_by is None
     assert t.room.objects["obj_lamp"].position == pytest.approx((3.5, 0.0, 4.1))
     t.room.drop(ana.id)  # empty hands: nothing happens
+
+
+def test_everyone_is_told_where_objects_are_and_only_when_it_changes(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben")
+    t.room.step()
+    told = len(t.out["Ben"].of_type(WorldMsg))
+    for _ in range(5):
+        t.room.step()
+    assert len(t.out["Ben"].of_type(WorldMsg)) == told
+    t.put("Ana", 8.5, 1.5)
+    t.interact("Ana", "obj_lamp")
+    t.room.step()
+    assert len(t.out["Ben"].of_type(WorldMsg)) == told + 1
+    late = t.join("Cy")
+    world = t.out["Cy"].of_type(WorldMsg)[0]
+    assert {o.id: o.held_by for o in world.objects}["obj_lamp"] == t.players["Ana"].id
+    assert late.id != t.players["Ana"].id
+
+
+def test_objects_are_dealt_to_other_spots_every_round(clock: FakeClock) -> None:
+    t = Table(clock, "Ana", "Ben")
+    spots = [SceneEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
+    t.room.scene = t.room.scene.model_copy(update={"spots": spots})
+    seen: set[tuple[tuple[float, float, float], ...]] = set()
+    for _ in range(10):
+        assert t.room.start_round(t.players["Ana"].id)
+        where = tuple(o.position for o in t.room.objects.values())
+        assert len(set(where)) == len(where), "one object per spot"
+        assert set(where) <= {s.position for s in spots}
+        seen.add(where)
+        clock.advance(t.room.round.duration_s)
+        t.room.step()
+    assert len(seen) > 3
 
 
 def test_drop_never_lands_off_the_floor(clock: FakeClock) -> None:

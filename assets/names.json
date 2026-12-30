@@ -1,4 +1,28 @@
 {
+  "obj_axe": {
+    "fr": "une hache rouillée",
+    "es": "un hacha oxidada",
+    "de": "eine rostige Axt",
+    "it": "un'ascia arrugginita",
+    "pt": "um machado enferrujado",
+    "nl": "een roestige bijl"
+  },
+  "obj_basket": {
+    "fr": "un panier de champignons",
+    "es": "una cesta de setas",
+    "de": "ein Korb voller Pilze",
+    "it": "un cesto di funghi",
+    "pt": "uma cesta de cogumelos",
+    "nl": "een mand paddenstoelen"
+  },
+  "obj_blanket": {
+    "fr": "une couverture en laine rapiécée",
+    "es": "una manta de lana remendada",
+    "de": "eine geflickte Wolldecke",
+    "it": "una coperta di lana rattoppata",
+    "pt": "uma manta de lã remendada",
+    "nl": "een verstelde wollen deken"
+  },
   "obj_book": {
     "fr": "un livre en cuir rouge",
     "es": "un libro de cuero rojo",
@@ -6,6 +30,22 @@
     "it": "un libro di pelle rossa",
     "pt": "um livro de couro vermelho",
     "nl": "een rood leren boek"
+  },
+  "obj_bucket": {
+    "fr": "un seau en bois",
+    "es": "un cubo de madera",
+    "de": "ein Holzeimer",
+    "it": "un secchio di legno",
+    "pt": "um balde de madeira",
+    "nl": "een houten emmer"
+  },
+  "obj_fiddle": {
+    "fr": "un vieux violon",
+    "es": "un violín viejo",
+    "de": "eine alte Geige",
+    "it": "un vecchio violino",
+    "pt": "um violino velho",
+    "nl": "een oude viool"
   },
   "obj_key": {
     "fr": "une lourde clé en fer",
@@ -23,20 +63,108 @@
     "pt": "uma lanterna de latão amolgada",
     "nl": "een gedeukte koperen lantaarn"
   },
-  "place_pond": {
-    "fr": "l'étang tranquille",
-    "es": "el estanque tranquilo",
-    "de": "der stille Teich",
-    "it": "lo stagno immobile",
-    "pt": "o lago tranquilo",
-    "nl": "de stille vijver"
+  "obj_mug": {
+    "fr": "une tasse bleue ébréchée",
+    "es": "una taza azul desportillada",
+    "de": "ein angeschlagener blauer Becher",
+    "it": "una tazza blu sbeccata",
+    "pt": "uma caneca azul lascada",
+    "nl": "een blauwe beker met een scherf eraf"
+  },
+  "obj_owl": {
+    "fr": "une chouette en bois sculpté",
+    "es": "un búho de madera tallada",
+    "de": "eine geschnitzte Holzeule",
+    "it": "un gufo di legno intagliato",
+    "pt": "uma coruja de madeira entalhada",
+    "nl": "een houtgesneden uil"
+  },
+  "obj_tinderbox": {
+    "fr": "un briquet à amadou en fer-blanc",
+    "es": "un yesquero de hojalata",
+    "de": "eine Zunderbüchse aus Blech",
+    "it": "un acciarino di latta",
+    "pt": "uma caixa de isca de lata",
+    "nl": "een blikken tondeldoos"
+  },
+  "obj_watch": {
+    "fr": "une montre à gousset arrêtée",
+    "es": "un reloj de bolsillo parado",
+    "de": "eine stehengebliebene Taschenuhr",
+    "it": "un orologio da taschino fermo",
+    "pt": "um relógio de bolso parado",
+    "nl": "een stilstaand zakhorloge"
+  },
+  "place_cabin": {
+    "fr": "la cabane en rondins",
+    "es": "la cabaña de troncos",
+    "de": "die Blockhütte",
+    "it": "la capanna di tronchi",
+    "pt": "a cabana de troncos",
+    "nl": "de blokhut"
+  },
+  "place_campfire": {
+    "fr": "le feu de camp",
+    "es": "la hoguera",
+    "de": "das Lagerfeuer",
+    "it": "il falò",
+    "pt": "a fogueira",
+    "nl": "het kampvuur"
+  },
+  "place_cave": {
+    "fr": "la grotte derrière la cascade",
+    "es": "la cueva detrás de la cascada",
+    "de": "die Höhle hinter dem Wasserfall",
+    "it": "la grotta dietro la cascata",
+    "pt": "a gruta atrás da cascata",
+    "nl": "de grot achter de waterval"
+  },
+  "place_footbridge": {
+    "fr": "la passerelle en bois",
+    "es": "la pasarela de madera",
+    "de": "der Holzsteg",
+    "it": "la passerella di legno",
+    "pt": "a ponte pedonal de madeira",
+    "nl": "de houten voetbrug"
+  },
+  "place_oak": {
+    "fr": "le chêne creux",
+    "es": "el roble hueco",
+    "de": "die hohle Eiche",
+    "it": "la quercia cava",
+    "pt": "o carvalho oco",
+    "nl": "de holle eik"
+  },
+  "place_stones": {
+    "fr": "le cercle de pierres dressées",
+    "es": "el círculo de piedras erguidas",
+    "de": "der Steinkreis",
+    "it": "il cerchio di pietre erette",
+    "pt": "o círculo de pedras erguidas",
+    "nl": "de steencirkel"
+  },
+  "place_trunk": {
+    "fr": "le tronc géant couché",
+    "es": "el tronco gigante caído",
+    "de": "der umgestürzte Riesenstamm",
+    "it": "il gigantesco tronco caduto",
+    "pt": "o tronco gigante caído",
+    "nl": "de omgevallen reuzenstam"
+  },
+  "place_waterfall": {
+    "fr": "la cascade",
+    "es": "la cascada",
+    "de": "der Wasserfall",
+    "it": "la cascata",
+    "pt": "a cascata",
+    "nl": "de waterval"
   },
   "place_well": {
-    "fr": "le vieux puits en pierre",
-    "es": "el viejo pozo de piedra",
-    "de": "der alte Steinbrunnen",
-    "it": "il vecchio pozzo di pietra",
-    "pt": "o velho poço de pedra",
-    "nl": "de oude stenen put"
+    "fr": "le puits à sec",
+    "es": "el pozo seco",
+    "de": "der trockene Brunnen",
+    "it": "il pozzo asciutto",
+    "pt": "o poço seco",
+    "nl": "de droge put"
   }
 }

@@ -3,14 +3,37 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import type { Avatar } from "./avatar";
 import { BubbleLayer } from "./bubbles";
+import { SeeThrough } from "./seethrough";
+
+/** Half the width of the square around the player where things cast shadows. */
+const SHADOWS_M = 32;
+/** The shadows move with the player in steps, or their edges would crawl with every pixel. */
+const SHADOW_STEP_M = 4;
+const SUN = new THREE.Vector3(-34, 30, 22);
+const FALL_SPEED = 5;
+/** This many frames in a row slower than this, and the computer is asked for less. */
+const SLOW_FRAMES = 20;
+const SLOW_FRAME_S = 0.05;
+
+/** Part of a waterfall: it goes down, then starts again at the top. */
+interface Flow {
+  node: THREE.Object3D;
+  top: number;
+  fall: number;
+}
 
 /** Renderer, camera, lights and the static scene loaded from the GLB. */
 export class World {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
   readonly renderer: THREE.WebGLRenderer;
-  /** ``obj_*`` nodes by id: live entities, positioned from server snapshots. */
+  /** ``obj_*`` nodes by id: live entities, positioned by the server. */
   readonly objects = new Map<string, THREE.Object3D>();
+  private readonly sun = new THREE.DirectionalLight(0xffdca8, 2.6);
+  private readonly seeThrough = new SeeThrough();
+  private readonly roofs: { node: THREE.Object3D; box: THREE.Box3 }[] = [];
+  private readonly flows: Flow[] = [];
+  private slowFrames = 0;
   private readonly labels = new CSS2DRenderer();
   private readonly bubbles: BubbleLayer;
   private readonly abort = new AbortController();
@@ -30,17 +53,19 @@ export class World {
     this.bubbles = new BubbleLayer(findPanels);
     container.append(this.bubbles.root);
 
-    const sky = new THREE.Color(0xa9d3f0);
+    const sky = new THREE.Color(0xf3dcb8); // late afternoon
     this.scene.background = sky;
-    this.scene.fog = new THREE.Fog(sky, 30, 90);
+    this.scene.fog = new THREE.Fog(sky, 45, 120);
 
-    this.scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a7040, 1.6));
-    const sun = new THREE.DirectionalLight(0xfff2d6, 2.2);
-    sun.position.set(15, 30, 10);
+    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x6a7040, 1.7));
+    const { sun } = this;
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25 });
-    this.scene.add(sun);
+    sun.shadow.normalBias = 0.05;
+    const [near, far] = [1, 2 * SUN.length()];
+    Object.assign(sun.shadow.camera, { left: -SHADOWS_M, right: SHADOWS_M, top: SHADOWS_M, bottom: -SHADOWS_M, near, far });
+    this.scene.add(sun, sun.target);
+    this.moveSun(0, 0);
 
     this.resize();
     window.addEventListener("resize", () => this.resize(), { signal: this.abort.signal });
@@ -74,18 +99,70 @@ export class World {
 
   async loadScene(url: string): Promise<void> {
     const gltf = await new GLTFLoader().loadAsync(url);
+    gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((node) => {
-      // Markers are gameplay data, not visuals.
-      if (node.name.startsWith("place_") || node.name.startsWith("spawn_")) node.visible = false;
-      if (node.name.startsWith("obj_")) this.objects.set(node.name, node);
+      const kind = node.name.split("_")[0]!;
+      // Where one can walk is gameplay data, not something to look at.
+      if (kind === "walk") node.visible = false;
+      if (kind === "obj") this.objects.set(node.name, node);
+      if (kind === "roof") this.roofs.push({ node, box: new THREE.Box3().setFromObject(node) });
+      if (kind === "flow") {
+        const fall = Number(node.userData.fall);
+        this.flows.push({ node, top: node.position.y, fall });
+        node.position.y -= (this.flows.length * 0.37 * fall) % fall;
+      }
       if (node instanceof THREE.Mesh) {
-        node.castShadow = !node.name.startsWith("walk_");
+        node.castShadow = kind !== "ground" && kind !== "far" && kind !== "flow";
         node.receiveShadow = true;
+        const matte = this.matte(node.material as THREE.MeshStandardMaterial);
+        // What people carry stays whole: it is what you came to see.
+        if (kind !== "obj" && kind !== "ground") this.seeThrough.apply(matte);
+        node.material = matte;
+        // Drawn last, the ground costs nothing where a tree already hides it.
+        if (kind === "ground") node.renderOrder = 1;
       }
     });
     this.scene.add(gltf.scene);
     // Objects move in world space, wherever the scene file nests them.
     for (const node of this.objects.values()) this.scene.attach(node);
+  }
+
+  /** Your avatar is here now, seen from ``distance`` away: move the sun and lift the roof. */
+  follow(x: number, z: number, distance: number, dt: number): void {
+    this.keepUp(dt);
+    this.moveSun(x, z);
+    let indoors = false;
+    for (const { node, box } of this.roofs) {
+      const under = x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z;
+      node.visible = !under;
+      indoors ||= under;
+    }
+    this.seeThrough.update(distance, indoors);
+    for (const { node, top, fall } of this.flows) {
+      node.position.y -= FALL_SPEED * dt;
+      if (node.position.y < top - fall) node.position.y += fall;
+    }
+  }
+
+  /** The same material without gloss: nothing here shines, and it is much cheaper to draw. */
+  private matte({ vertexColors, side }: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ vertexColors, side, flatShading: true });
+  }
+
+  /** Without a graphics card, shadows cost half of the frames: moving smoothly matters more. */
+  private keepUp(dt: number): void {
+    if (!this.sun.castShadow) return;
+    this.slowFrames = dt > SLOW_FRAME_S ? this.slowFrames + 1 : 0;
+    if (this.slowFrames < SLOW_FRAMES) return;
+    console.info("slow graphics: shadows are off");
+    this.sun.castShadow = false;
+    this.renderer.setPixelRatio(1);
+  }
+
+  private moveSun(x: number, z: number): void {
+    const [sx, sz] = [x, z].map((v) => Math.round(v / SHADOW_STEP_M) * SHADOW_STEP_M) as [number, number];
+    this.sun.target.position.set(sx, 0, sz);
+    this.sun.position.copy(this.sun.target.position).add(SUN);
   }
 
   render(): void {

@@ -15,6 +15,12 @@ describe("nearestTarget", () => {
     expect(nearestTarget(0, 0, [well, key])).toBe(key);
     expect(nearestTarget(-3, 0, [well, key])).toBe(well);
   });
+
+  it("puts what you are looking for first, when it is in reach", () => {
+    expect(nearestTarget(0, 0, [key, ben, well], "the well")).toBe(well);
+    expect(nearestTarget(0, 9, [key, ben, well], "the well")).toBeUndefined();
+    expect(nearestTarget(0, 0, [key, ben, well], "the oak")).toBe(ben);
+  });
 });
 
 describe("promptLines", () => {

@@ -1,5 +1,5 @@
 """What a bot can see. Bots get no more than a player would: things out of sight are only known
-from where they were last seen, so a hidden object is hidden from bots too.
+from where they were last seen, so a hidden object is hidden from bots too. Walls block their view.
 """
 
 import math
@@ -37,15 +37,19 @@ class Senses:
     def __init__(self, room: Room, bot: Player) -> None:
         self._room = room
         self._bot = bot
-        # Bots live here: they saw where the objects lay before the round. That is the same spot
-        # every time, so this tells them nothing about what players did since.
-        self.objects = {o.id: Sighting((o.position[0], o.position[2])) for o in room.scene.objects}
+        self.objects: dict[str, Sighting] = {}
+        self.look_around()
         self.players: dict[str, Sighting] = {}
         self._close: set[str] = set()
         self._object_names = {o.id: o.description or o.id for o in room.scene.objects}
         self._places = {p.id: p for p in room.scene.places}
         self._hidden: dict[str, tuple[float, float]] = {}
         """Where the bot hid objects itself."""
+
+    def look_around(self) -> None:
+        """Bots live here: they saw where every object lay just before the round. Call it when
+        the objects are back in place; it tells them nothing about what players do later."""
+        self.objects = {o.id: Sighting(_flat(o.position)) for o in self._room.objects.values()}
 
     def look(self) -> list[Noticed]:
         """Update sightings and report what changed."""
@@ -54,7 +58,7 @@ class Senses:
             if player.id == self._bot.id:
                 continue
             seen = self.players.setdefault(player.id, Sighting())
-            seen.visible = self.distance(_flat(player.position)) <= SIGHT_M
+            seen.visible = self._sees(_flat(player.position))
             if seen.visible:
                 seen.position = _flat(player.position)
             if player.kind == "human":
@@ -68,7 +72,7 @@ class Senses:
             where = _flat(holder.position if holder else obj.position)
             seen = self.objects[obj.id]
             was_visible, held_before = seen.visible, seen.held_by
-            seen.visible = self.distance(where) <= SIGHT_M
+            seen.visible = self._sees(where)
             if not seen.visible:
                 continue
             seen.position, seen.held_by = where, obj.held_by
@@ -107,6 +111,10 @@ class Senses:
         self.objects[object_id] = Sighting(where, visible=True)
 
     # ------------------------------------------------------------------ lookups
+
+    def _sees(self, point: tuple[float, float]) -> bool:
+        me = _flat(self._bot.position)
+        return math.dist(me, point) <= SIGHT_M and self._room.scene.sees(*me, *point)
 
     def distance(self, point: tuple[float, float]) -> float:
         return math.dist(_flat(self._bot.position), point)
@@ -176,9 +184,10 @@ class Senses:
             lines.append(f"- {self._object_names[object_id]} ({object_id}): {where}")
         lines += ["", "Places:"]
         for place_id, place in self._places.items():
+            away = self.distance(_flat(place.position))
             lines.append(
-                f"- {place.description or place_id} ({place_id}): "
-                f"{self.distance(_flat(place.position)):.0f} m away"
+                f"- {place.description or place_id} ({place_id})"
+                + (f": {away:.0f} m away" if away <= SIGHT_M else "")
             )
         return "\n".join(lines)
 

@@ -32,7 +32,7 @@ from bol.game.settings import (
 )
 from bol.game.state import RoundState
 
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 
 
 class _Message(BaseModel):
@@ -230,7 +230,7 @@ class EntityState(_Message):
 
 class ObjectState(_Message):
     id: str
-    position: Vec3
+    position: Vec3 = Field(description="Where it lies, or was picked up when somebody carries it")
     held_by: str | None = Field(description="Id of the player carrying it")
 
 
@@ -266,12 +266,18 @@ class PlayerLeftMsg(_Message):
 
 
 class SnapshotMsg(_Message):
-    """Authoritative poses of every player and object, broadcast every tick."""
+    """Authoritative poses of every player, broadcast every tick."""
 
     type: Literal["snapshot"] = "snapshot"
     tick: int
     server_time: float = Field(description="Server clock in seconds, for client interpolation")
     entities: list[EntityState]
+
+
+class WorldMsg(_Message):
+    """Where every object is, sent on joining and on every change."""
+
+    type: Literal["world"] = "world"
     objects: list[ObjectState]
 
 
@@ -421,6 +427,7 @@ ServerMessage = Annotated[
     | PlayerJoinedMsg
     | PlayerLeftMsg
     | SnapshotMsg
+    | WorldMsg
     | CorrectionMsg
     | SettingsMsg
     | RoundMsg

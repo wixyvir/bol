@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { Player } from "./helpers";
 
 test("two players play a full round: chat, goals, podium, play again", async ({ browser, request }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
   const ana = await Player.join(browser, path, "Ana");
   const ben = await Player.join(browser, path, "Ben");
@@ -28,8 +28,8 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
   await expect(ana.page.locator(".goal")).toContainText("Found:");
   await expect(ben.page.locator(".toasts")).toContainText("Ana finished 1st!");
 
-  // Ana walks far away: Ben must not hear her any more. Not onto the key, which may be his goal.
-  await ana.walkTo([-11, -6.5], 1);
+  // Ana walks far away: Ben must not hear her any more. The bridge is nobody's goal.
+  await ana.walkTo([23.5, 0], 1);
   await ana.page.keyboard.press("Enter");
   await ana.page.keyboard.type("found mine");
   await ana.page.keyboard.press("Enter");
@@ -70,11 +70,11 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
 });
 
 test("objects are picked up, seen in someone else's hands, and handed over", async ({ browser, request }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
   const ana = await Player.join(browser, path, "Ana");
   const ben = await Player.join(browser, path, "Ben");
-  await ana.walkTo([11, 11], 1.2);
+  await ana.walkTo(ana.objectAt("obj_book"), 1);
   await expect(ana.page.locator(".prompt")).toHaveText("E: pick up a red leather book");
   await ana.page.keyboard.press("KeyE");
   await expect(ana.page.locator(".prompt")).toContainText("F: drop a red leather book");

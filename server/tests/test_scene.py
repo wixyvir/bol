@@ -1,9 +1,11 @@
+import math
 from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
 from bol.config import REPO_ROOT
+from bol.game.room import GameRules
 from bol.game.settings import Language
 from bol.world.scene import SceneEntity, SceneManifest, WalkGrid, load_manifest, load_names
 
@@ -12,7 +14,12 @@ from .conftest import game_scene, tiny_scene
 
 def test_committed_manifest_is_valid() -> None:
     manifest = load_manifest(REPO_ROOT / "assets" / "scene.json")
-    assert len(manifest.spawns) >= 5, "need one spawn per human"
+    assert len(manifest.spawns) >= 15, "need one spawn per human and bot"
+    at = [s.position for s in manifest.spawns]
+    apart = max(math.dist(a, b) for a in at for b in at)
+    assert apart < GameRules().chat_radius, "everybody hears each other at the start"
+    assert len(manifest.spots) > len(manifest.objects), "some spots stay empty"
+    assert sum(p.goal for p in manifest.places) >= 5, "need one place to find per human"
     assert all(o.id.startswith("obj_") for o in manifest.objects)
     assert all(p.id.startswith("place_") for p in manifest.places)
 
@@ -78,6 +85,52 @@ def test_every_thing_to_find_is_named_in_every_language() -> None:
     assert names.keys() == things
     for translations in names.values():
         assert translations.keys() == set(get_args(Language)) - {"en"}
+
+
+def walled() -> SceneManifest:
+    """The tiny scene with a wall across the middle, open at one end."""
+    scene = tiny_scene()
+    rows = (
+        ["#" * 10] * 4 + ["########.."[::-1].replace("#", "x").replace(".", "#")] + ["#" * 10] * 5
+    )
+    sight = scene.grid.model_copy(update={"rows": [r.replace("x", ".") for r in rows]})
+    return scene.model_copy(update={"sight": sight})
+
+
+def test_walls_block_sight() -> None:
+    scene = walled()
+    assert tiny_scene().sees(5.5, 1.5, 5.5, 8.5), "no walls, no limits"
+    assert not scene.sees(5.5, 1.5, 5.5, 8.5)
+    assert not scene.sees(5.5, 8.5, 5.5, 1.5)
+    assert scene.sees(5.5, 1.5, 8.5, 1.5), "same side"
+    assert scene.sees(0.5, 1.5, 0.5, 8.5), "through the opening"
+    assert scene.sees(0.5, 1.5, 1.5, 8.5), "at an angle too"
+
+
+def test_the_quick_look_agrees_with_the_line() -> None:
+    sight = walled().sight
+    assert sight is not None
+    centres = [(i + 0.5, j + 0.5) for i in range(10) for j in range(10)]
+    for a in centres:
+        for b in centres:
+            if sight.all_free_between(*a, *b):
+                assert sight.segment_walkable(*a, *b)
+    assert not sight.all_free_between(-1, 0, 5, 5), "outside the grid it does not know"
+
+
+def test_the_cabin_and_the_cave_hide_who_is_inside() -> None:
+    scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
+    assert not scene.sees(-15, -14, -25, -14)
+    assert scene.sees(-16.2, -14, -16.2, -8), "the door stands open"
+    assert not scene.sees(21.5, -37, 14, -29)
+    assert scene.sees(0, 4, 8, 4)
+
+
+def test_there_must_be_a_spot_for_every_object() -> None:
+    scene = game_scene()
+    spots = [SceneEntity(id="spot_1", position=(1.5, 0, 1.5))]
+    with pytest.raises(ValidationError, match="fewer spots"):
+        SceneManifest.model_validate({**scene.model_dump(), "spots": spots})
 
 
 def test_what_has_no_translation_keeps_its_name() -> None:

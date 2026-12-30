@@ -99,12 +99,17 @@ test("each player chooses whether to hear bots and whether to talk", async ({ br
   await ana.page.waitForTimeout(500);
   expect(ana.audioFrames).toBe(0); // an open microphone sends nothing by itself
   await ana.page.keyboard.down("KeyV");
+  const pressed = Date.now();
   await expect(ana.page.locator(".caption")).toHaveText("I can hear you");
   await ana.page.waitForTimeout(1500);
   await ana.page.screenshot({ path: testInfo.outputPath("voice.png") });
   await ana.page.keyboard.up("KeyV");
-  await expect(log(ana)).toContainText(/Ana I can hear you, for [23] seconds\./);
-  await expect(log(ben)).toContainText(/Ana I can hear you, for [23] seconds\./);
+  // All that was said, however long the screenshot took: the first word and the last.
+  const spoken = (Date.now() - pressed) / 1000;
+  const words = /Ana I can hear you, for (\d+) seconds\./;
+  await expect(log(ana)).toContainText(words);
+  await expect(log(ben)).toContainText(words);
+  expect(Math.abs(Number(words.exec((await log(ana).textContent()) ?? "")?.[1]) - spoken)).toBeLessThan(1.5);
   await expect(ana.page.locator(".caption")).toBeHidden();
   const sent = ana.audioFrames;
   await ana.page.waitForTimeout(500);

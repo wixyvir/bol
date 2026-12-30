@@ -37,12 +37,35 @@ def test_already_there_and_unreachable() -> None:
     assert navigator.find_path((7.0, 7.0), (1.5, 1.5), 0.5) is None, "from inside the hole"
 
 
+def test_random_points_stay_near() -> None:
+    navigator, rng = Navigator(tiny_scene()), random.Random(1)
+    for _ in range(50):
+        point = navigator.random_point_near(rng, (2.5, 2.5), 2)
+        assert math.dist(point, (2.5, 2.5)) <= 2 + math.sqrt(0.5)
+    x, z = navigator.random_point_near(rng, (99, 99), 2)
+    assert tiny_scene().grid.is_walkable(x, z), "nothing near: anywhere will do"
+
+
+def test_paths_are_hardly_longer_than_they_need_to_be() -> None:
+    scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
+    navigator, rng = Navigator(scene), random.Random(2)
+    for _ in range(30):
+        start, goal = navigator.random_point(rng), navigator.random_point(rng)
+        path = navigator.find_path(start, goal, 1.2) or []
+        back = navigator.find_path(goal, start, 1.2) or []
+        there, home = (
+            sum(math.dist(a, b) for a, b in zip([s, *p], p, strict=False))
+            for s, p in ((start, path), (goal, back))
+        )
+        assert abs(there - home) < 0.15 * max(there, home) + 3
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_everything_in_the_real_scene_can_be_reached(seed: int) -> None:
     scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
     navigator = Navigator(scene)
     start = navigator.random_point(random.Random(seed))
-    targets = [(o.position, 1.2) for o in scene.objects]
+    targets = [(o.position, 1.2) for o in (*scene.objects, *scene.spots)]
     targets += [(p.position, p.radius - 0.5) for p in scene.places]
     for (x, _, z), within in targets:
         path = navigator.find_path(start, (x, z), within)
