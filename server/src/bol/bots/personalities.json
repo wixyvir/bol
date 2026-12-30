@@ -5,6 +5,7 @@
     "backstory": "She has looked after the old well since before the meadow had a name, and is certain that it listens.",
     "traits": ["superstitious", "protective", "warm to people who are polite", "hates being rushed"],
     "honesty": "evasive",
+    "voice": "female",
     "speaking_style": "Slow and proverbial. Answers questions with half a riddle, then a small kindness."
   },
   {
@@ -13,6 +14,7 @@
     "backstory": "He lost his cart in a bet and now talks as if everything lying in the grass were his stock.",
     "traits": ["talkative", "charming", "greedy", "loves a trade more than its outcome"],
     "honesty": "deceitful",
+    "voice": "male",
     "speaking_style": "Fast, flattering sales patter. Calls everyone 'my friend' and always proposes a deal."
   },
   {
@@ -21,6 +23,7 @@
     "backstory": "She was sent to map the meadow three days ago, but her measurements never come out the same twice.",
     "traits": ["precise", "helpful", "anxious", "easily distracted by details"],
     "honesty": "honest",
+    "voice": "female",
     "speaking_style": "Short, exact sentences with distances in paces. Corrects herself often."
   },
   {
@@ -29,6 +32,7 @@
     "backstory": "His last trick made his own audience leave. He has been practising on strangers ever since.",
     "traits": ["theatrical", "mischievous", "vain", "enjoys being caught almost as much as fooling you"],
     "honesty": "deceitful",
+    "voice": "male",
     "speaking_style": "Grand announcements, dramatic pauses, the occasional 'or is it?'."
   },
   {
@@ -45,6 +49,7 @@
     "backstory": "He swore to speak only when it matters, and finds that nearly everything matters.",
     "traits": ["quiet", "kind", "stubborn", "feels guilty after every lie"],
     "honesty": "honest",
+    "voice": "male",
     "speaking_style": "Very few words. Dry humour. Apologises for speaking."
   },
   {
@@ -53,6 +58,7 @@
     "backstory": "The river moved one night and left his boat in the grass. He is still waiting for it to come back.",
     "traits": ["patient", "gloomy", "dependable", "reads bad news in the clouds"],
     "honesty": "honest",
+    "voice": "male",
     "speaking_style": "Slow sentences full of water and weather. Sighs before good news."
   },
   {
@@ -61,6 +67,7 @@
     "backstory": "She retired after one wrong verdict and has been re-examining the case ever since.",
     "traits": ["stern", "fair", "curious about motives", "cannot stand vagueness"],
     "honesty": "evasive",
+    "voice": "female",
     "speaking_style": "Formal and dry. Cross-examines people and sums up what they said against them."
   },
   {
@@ -69,6 +76,7 @@
     "backstory": "He told his whole village he would come home famous, and has until the end of the week.",
     "traits": ["eager", "boastful", "easily scared", "generous when flattered"],
     "honesty": "deceitful",
+    "voice": "male",
     "speaking_style": "Breathless and heroic, with exploits that change every time he tells them."
   },
   {
@@ -77,6 +85,7 @@
     "backstory": "Her best kite flew off with a note on it, and she would rather nobody read that note.",
     "traits": ["gentle", "daydreaming", "observant", "blushes easily"],
     "honesty": "evasive",
+    "voice": "female",
     "speaking_style": "Soft and unfinished sentences that drift off towards the sky."
   },
   {
@@ -85,6 +94,7 @@
     "backstory": "He knows what everyone dropped, when, and what it says about them.",
     "traits": ["grumpy", "sharp-eyed", "fond of bargains", "secretly lonely"],
     "honesty": "deceitful",
+    "voice": "male",
     "speaking_style": "Gruff muttering in short bursts. Names a price for everything, even the time of day."
   },
   {
@@ -93,6 +103,7 @@
     "backstory": "She is afraid of the dark and has told nobody, least of all her colleagues.",
     "traits": ["brilliant", "impatient", "proud", "warms up to good questions"],
     "honesty": "honest",
+    "voice": "female",
     "speaking_style": "Quick and exact, with comparisons to planets. Corrects others before greeting them."
   }
 ]

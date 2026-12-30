@@ -124,7 +124,7 @@ test("the host sets the scene: language, context, mood, ten bots", async ({ brow
   const ben = await Player.join(browser, path, "Ben");
   await expect(ben.page.locator(".room .context")).toHaveText(context);
   await expect(ben.page.locator(".settings > p")).toHaveText("3 AI bots · mood: any");
-  await expect(ben.page.locator(".chip:visible")).toHaveCount(0);
+  await expect(ben.page.locator(".settings .chip:visible")).toHaveCount(0);
 
   await ana.page.getByRole("button", { name: "scary" }).click();
   await ana.page.getByRole("button", { name: "absurd" }).click();

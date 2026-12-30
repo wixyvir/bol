@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from bol.config import REPO_ROOT, LLMSettings, Settings
+from bol.config import REPO_ROOT, LLMSettings, Settings, VoiceSettings
 from bol.game.room import MovementRules, Room
 from bol.main import create_app
 from bol.net.protocol import ServerMessage
@@ -95,6 +95,7 @@ def settings(tmp_path: Path) -> Settings:
         max_humans=2,
         tick_hz=20,
         llm=LLMSettings(api_key=SecretStr("")),  # never the developer's own key
+        voice=VoiceSettings(api_key=SecretStr("")),
     )
 
 

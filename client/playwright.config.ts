@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test";
 // End-to-end tests run against the production setup: the Python server serving the built
 // client (run `npm run build` first). CI installs Chromium with `npx playwright install`.
 const port = Number(process.env.BOL_E2E_PORT ?? 8123);
-/** A second server whose rounds have bots, driven by tools/fake_llm.py. */
+/** A second server whose rounds have bots and voice, driven by tools/fake_llm.py. */
 export const botsPort = port + 1;
 const fakeLlmPort = port + 2;
 
@@ -16,8 +16,15 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${port}`,
     trace: "retain-on-failure",
     launchOptions: {
-      // WebGL without a GPU, plus an optional pre-installed browser for sandboxes.
-      args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+      // WebGL without a GPU, a microphone without a sound card, plus an optional pre-installed browser for sandboxes.
+      args: [
+        "--use-gl=angle",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--host-resolver-rules=MAP bol.test 127.0.0.1", // plain HTTP that is not localhost
+        "--use-fake-device-for-media-stream", // a microphone that beeps
+        "--use-fake-ui-for-media-stream", // and that needs no permission: headless Chromium cannot ask
+      ],
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     },
   },
@@ -26,7 +33,7 @@ export default defineConfig({
       command: "uv run --project ../server bol-server",
       url: `http://127.0.0.1:${port}/healthz`,
       // An empty key beats a real one in a developer's .env: no bots, no paid calls.
-      env: { BOL_PORT: String(port), LLM_API_KEY: "" },
+      env: { BOL_PORT: String(port), LLM_API_KEY: "", VOICE_API_KEY: "" },
       reuseExistingServer: false,
       timeout: 60_000,
     },
@@ -47,6 +54,8 @@ export default defineConfig({
         BOL_CHAT_RADIUS: "60", // so the test can talk to a bot wherever it wanders
         LLM_BASE_URL: `http://127.0.0.1:${fakeLlmPort}/v1`,
         LLM_API_KEY: "fake",
+        VOICE_BASE_URL: `http://127.0.0.1:${fakeLlmPort}/v1`,
+        VOICE_API_KEY: "fake",
         LLM_LOG_PATH: "",
       },
       reuseExistingServer: false,

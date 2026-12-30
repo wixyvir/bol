@@ -4,7 +4,7 @@ import asyncio
 import logging
 import random
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from enum import IntEnum
@@ -18,9 +18,11 @@ from bol.bots.personality import Personality, mentions
 from bol.bots.prompts import lost_thread, summary_prompt, system_prompt
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
+from bol.game.text import speakable
 from bol.llm.client import LLMError, LLMReply, LLMRequest
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import BotDebugMsg, ChatMsg, InteractionMsg, ServerMessage
+from bol.voice.speech import CastVoices
 from bol.world.navigation import Navigator
 
 log = logging.getLogger(__name__)
@@ -104,7 +106,9 @@ class Bot:
         pace: float,
         bot_id: str | None = None,
         crowd: float = 1.0,
+        voices: CastVoices | None = None,
     ) -> None:
+        self._voices = voices
         self._floor = floor
         self._pace = pace
         self._crowd = crowd
@@ -518,14 +522,14 @@ class Bot:
         self._body.say_next(speeches)
 
     def _speech(self, action: actions.Say, trigger: Trigger) -> Speak:
-        text = _speakable(action.text, MAX_SAY_CHARS)
+        text = speakable(action.text, MAX_SAY_CHARS)
         if not text:
             raise actions.InvalidActionError("nothing to say")
         # A made-up addressee is ignored, not the speech: someone may be waiting for an answer.
         to = self._senses.resolve(action.to, self._senses.players) if action.to else None
         if to is None and trigger.urgency is Urgency.ADDRESSED:
             to = self._asker
-        replies = [_speakable(r, MAX_REPLY_CHARS) for r in action.replies]
+        replies = [speakable(r, MAX_REPLY_CHARS) for r in action.replies]
         return Speak(
             text,
             to,
@@ -541,15 +545,29 @@ class Bot:
 
     def speak(self, speech: Speak) -> None:
         now = self._room.clock()
-        self._room.say(self.player.id, speech.text, speech.to, speech.replies)
+        self._room.say(
+            self.player.id,
+            speech.text,
+            speech.to,
+            speech.replies,
+            self._aloud(speech.text),
+        )
         wants_reply = not speech.leaving and (
             speech.stay or bool(speech.replies) or "?" in speech.text
         )
         length = len(speech.text) + sum(map(len, speech.replies))
-        until = self._floor.spoke(self.player, speech.to, length, wants_reply, now)
+        until = self._floor.spoke(
+            self.player, speech.to, length, wants_reply, now, aloud=len(speech.text)
+        )
         listener = self._room.players.get(speech.to or "")
         if listener is not None and listener.kind == "human":
             self._body.attend(listener.id, until)
+
+    def _aloud(self, text: str) -> Callable[[], str] | None:
+        voices = self._voices
+        if voices is None:
+            return None
+        return lambda: voices.say(self.player.id, self.personality.voice, text)
 
     def keep_quiet(self, speech: Speak) -> None:
         self._floor.leave_queue(self.player)
@@ -605,14 +623,6 @@ def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
 def _check_summary(reply: LLMReply) -> None:
     if not reply.text:
         raise LLMError("empty summary")
-
-
-def _speakable(text: str, limit: int) -> str:
-    """Model output as a chat line: one line, no control characters, cut at a word."""
-    line = " ".join("".join(c if c.isprintable() else " " for c in text).split()).strip('"')
-    if len(line) <= limit:
-        return line
-    return line[: limit - 1].rsplit(" ", 1)[0] + "…"
 
 
 def _arguments(action: actions.Action) -> str:

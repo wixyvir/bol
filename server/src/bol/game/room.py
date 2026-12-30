@@ -123,7 +123,9 @@ class Player:
     thinking: bool = False
     """A bot is working out an answer to a human."""
     typing_until: float = 0.0
-    """A human is writing a message; expires unless the client repeats it."""
+    """A human is writing a message, or saying it; expires unless the client repeats it."""
+    listening: bool = False
+    """A human wants to hear bots, not only read them."""
 
     def info(self, host_id: str | None) -> PlayerInfo:
         return PlayerInfo(id=self.id, name=self.name, kind=self.kind, is_host=self.id == host_id)
@@ -190,6 +192,9 @@ class Room:
     theme: RoomTheme = field(default_factory=RoomTheme)
     settings: GameSettings = field(default_factory=GameSettings)
     bots: Bots | None = None
+    can_listen: bool = False
+    can_talk: bool = False
+    """What voice the server offers; each player then decides for themselves."""
     players: dict[str, Player] = field(default_factory=dict[str, Player])
     """Everyone in the room, humans and bots."""
     host_id: str | None = None
@@ -269,6 +274,8 @@ class Room:
         player.outbox.replaced()
         player.outbox = outbox
         player.last_seq = -1  # the new client counts its moves from the start
+        player.listening = False  # and says again whether it listens
+        player.typing_until = 0.0
         self._welcome(player)
         self._send_settings(player)
         if self.round.playing:
@@ -286,6 +293,8 @@ class Room:
                 tick_hz=self.tick_hz,
                 interact_range=self.game.interact_range,
                 chat_radius=self.game.chat_radius,
+                can_listen=self.can_listen,
+                can_talk=self.can_talk,
                 round_state=self.state,
                 spawn=player.state(),
                 players=[p.info(self.host_id) for p in self.players.values()],
@@ -692,12 +701,22 @@ class Room:
     def set_typing(self, player_id: str, active: bool) -> None:
         self.players[player_id].typing_until = self.clock() + TYPING_TTL_S if active else 0.0
 
+    def set_listening(self, player_id: str, active: bool) -> None:
+        self.players[player_id].listening = active and self.can_listen
+
     def say(
-        self, player_id: str, text: str, to: str | None = None, suggestions: Sequence[str] = ()
+        self,
+        player_id: str,
+        text: str,
+        to: str | None = None,
+        suggestions: Sequence[str] = (),
+        aloud: Callable[[], str] | None = None,
     ) -> bool:
         """Deliver a message to everyone within earshot, the speaker included.
 
         ``suggestions`` are replies for the addressee to pick from; nobody else gets them.
+        ``aloud`` starts speaking the line and returns its speech id. It costs money, so it is
+        only called when somebody within earshot listens.
         """
         speaker = self.players[player_id]
         speaker.typing_until = 0.0
@@ -721,11 +740,14 @@ class Room:
             # Naming someone out of earshot would tell the others nothing: treat as unaddressed.
             to=to if any(p.id == to for p in hearers) else None,
         )
+        speech_id = aloud() if aloud and any(p.listening for p in hearers) else None
         for p in hearers:
-            for_them = suggestions and p.id == msg.to
-            p.outbox.send(
-                msg.model_copy(update={"suggestions": list(suggestions)}) if for_them else msg
-            )
+            extras: dict[str, object] = {}
+            if suggestions and p.id == msg.to:
+                extras["suggestions"] = list(suggestions)
+            if speech_id and p.listening:
+                extras["speech_id"] = speech_id
+            p.outbox.send(msg.model_copy(update=extras) if extras else msg)
         return True
 
     def _refuse(self, player: Player, code: ErrorCode, message: str) -> Literal[False]:

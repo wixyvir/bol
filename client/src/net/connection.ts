@@ -32,6 +32,10 @@ export class Connection {
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
+  sendAudio(frame: ArrayBuffer): void {
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(frame);
+  }
+
   close(): void {
     this.ws.close(1000);
   }

@@ -1,4 +1,5 @@
-"""A stand-in for the language model: an OpenAI-compatible server that answers by dice roll.
+"""A stand-in for Mistral: a language model that answers by dice roll, voices that hum, and a
+transcriber that only counts seconds.
 
 It lets you see bots walk, carry things and answer without an API key, and lets the browser
 tests cover the whole path to the model. Bots make no sense with it: that needs a real model.
@@ -6,20 +7,26 @@ tests cover the whole path to the model. Bots make no sense with it: that needs 
 Usage::
 
     uv run --project server python tools/fake_llm.py          # listens on :8009
-    LLM_BASE_URL=http://127.0.0.1:8009/v1 LLM_API_KEY=fake uv run --project server bol-server
+    LLM_BASE_URL=http://127.0.0.1:8009/v1 LLM_API_KEY=fake \\
+        VOICE_BASE_URL=http://127.0.0.1:8009/v1 uv run --project server bol-server
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import math
 import os
 import random
 import re
+import struct
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import StreamingResponse
 
 LATENCY_S = 0.6
 SMALL_TALK = ["Nice weather for a secret.", "Did you hear that?", "I was here first, you know."]
@@ -118,6 +125,66 @@ async def chat_completions(body: dict[str, Any]) -> dict[str, Any]:
         "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     }
+
+
+VOICES = [("Hum", "female", 330), ("Drone", "male", 140), ("Whistle", "female", 520)]
+SPEECH_HZ = 24_000
+CHARS_PER_S = 15
+
+
+@app.get("/v2/audio/voices")
+async def voices() -> dict[str, Any]:
+    data = [
+        {"id": name, "name": name, "type": "preset", "languages": ["en-US"], "gender": gender}
+        for name, gender, _ in VOICES
+    ]
+    return {"data": data, "next_page_token": None}
+
+
+@app.post("/v1/audio/speech")
+async def speech(body: dict[str, Any]) -> StreamingResponse:
+    """One hum per word, as streamed float samples, faster than they play."""
+    hz = next(hz for name, _, hz in VOICES if name == body["voice_id"])
+    seconds = len(body["input"]) / CHARS_PER_S
+    words = len(body["input"].split())
+
+    def sample(n: int) -> float:
+        t = n / SPEECH_HZ
+        return 0.25 * math.sin(2 * math.pi * hz * t) * abs(math.sin(math.pi * words * t / seconds))
+
+    async def events() -> AsyncGenerator[str]:
+        await asyncio.sleep(0.3)
+        total, step = int(seconds * SPEECH_HZ), SPEECH_HZ // 5
+        for start in range(0, total, step):
+            samples = [sample(n) for n in range(start, min(start + step, total))]
+            audio = base64.b64encode(struct.pack(f"<{len(samples)}f", *samples)).decode()
+            event = {"type": "speech.audio.delta", "audio_data": audio}
+            yield f"event: speech.audio.delta\ndata: {json.dumps(event)}\n\n"
+            await asyncio.sleep(0.02)
+        yield 'event: speech.audio.done\ndata: {"type": "speech.audio.done", "usage": {}}\n\n'
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@app.websocket("/v1/audio/transcriptions/realtime")
+async def transcribe(ws: WebSocket) -> None:
+    await ws.accept()
+    await ws.send_json({"type": "session.created", "session": {}})
+    heard, text = 0, ""
+    while (message := await ws.receive_json())["type"] != "input_audio.end":
+        if message["type"] == "session.update":
+            await ws.send_json({"type": "session.updated", "session": message["session"]})
+        elif message["type"] == "input_audio.append":
+            heard += len(base64.b64decode(message["audio"]))
+            if not text:
+                text = "I can hear you"
+                await ws.send_json({"type": "transcription.text.delta", "text": text})
+    if heard:
+        end = f", for {heard / 32_000:.0f} seconds."
+        await ws.send_json({"type": "transcription.text.delta", "text": end})
+        text += end
+    await ws.send_json({"type": "transcription.done", "text": text})
+    await ws.close()
 
 
 @app.get("/healthz")

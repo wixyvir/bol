@@ -1,6 +1,7 @@
 """HTTP API: room creation and lookup, health check."""
 
 from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from bol.game.ids import is_valid_room_id
@@ -8,6 +9,7 @@ from bol.game.manager import RoomManager, TooManyRoomsError
 from bol.game.settings import Language, RoomTheme
 from bol.game.state import RoundState
 from bol.net.protocol import RoomContext
+from bol.voice.speech import SpeechService
 
 router = APIRouter()
 
@@ -64,4 +66,19 @@ async def get_room(request: Request, room_id: str) -> RoomStatus:
         round_state=room.state,
         language=room.theme.language,
         context=room.theme.context,
+    )
+
+
+@router.get("/api/speech/{speech_id}")
+async def get_speech(request: Request, speech_id: str) -> StreamingResponse:
+    """A bot's line as raw audio, while it is being spoken: ``SPEECH_HZ``, 16-bit little-endian,
+    mono. Only players who heard the line know its id."""
+    service: SpeechService | None = request.app.state.speech
+    speech = service.get(speech_id) if service is not None else None
+    if speech is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "speech not found")
+    return StreamingResponse(
+        speech.stream(),
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
     )

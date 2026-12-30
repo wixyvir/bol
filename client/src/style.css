@@ -53,8 +53,12 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .replies button { text-align: left; padding: 0.35rem 0.7rem; font-size: 0.85rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
 .replies kbd { font: inherit; font-weight: 700; margin-right: 0.5rem; opacity: 0.75; }
 .chat-log { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; overflow-wrap: anywhere; display: grid; gap: 0.15rem; }
+/* Leaves room for suggested replies between the chat and the list of players. */
+@media (max-height: 720px) { .chat-log { max-height: 4.5rem; } }
 .chat-log .self strong { color: #3b6e2a; }
 .chat input { width: 100%; font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 6px; }
+.voice { display: grid; gap: 0.35rem; }
+.voice .caption { margin: 0; padding: 0.3rem 0.5rem; border-left: 3px solid #b3261e; background: white; border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
 .bubbles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .bubble { position: absolute; top: 0; left: 0; background: white; color: #1d2a1f; padding: 0.3rem 0.6rem; border-radius: 10px; font-size: 0.85rem; width: max-content; max-width: 14rem; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgb(0 0 0 / 0.25); }
 .bubble.thinking::after { content: "…"; display: block; color: #777; font-weight: 700; letter-spacing: 0.15em; animation: thinking 1s ease-in-out infinite alternate; }

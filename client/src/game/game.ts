@@ -1,3 +1,4 @@
+import { Vector3 } from "three";
 import { Connection, type CloseInfo } from "../net/connection";
 import { resumeToken, saveResumeToken } from "../net/resume";
 import type {
@@ -14,6 +15,7 @@ import type {
 import { goalToast, ordinal } from "../ui/format";
 import { Hud } from "../ui/hud";
 import type { Language } from "../ui/texts";
+import { Voice } from "../voice/voice";
 import { Avatar } from "./avatar";
 import { type Action, Controls } from "./controls";
 import { nearestTarget, promptLines, type Target } from "./interaction";
@@ -39,6 +41,7 @@ export class Game {
   readonly hud: Hud;
   private readonly world: World;
   private readonly controls: Controls;
+  private readonly voice: Voice;
   private readonly clock = new ServerClock();
   private readonly remotes = new Map<string, Remote>();
   private conn: Connection | undefined;
@@ -64,6 +67,7 @@ export class Game {
   private roundEndsAt = 0;
   private relockAfterChat = false;
   private onlyWatching = false;
+  private readonly ears = new Vector3();
   private lastFrame = performance.now();
 
   constructor(
@@ -72,7 +76,11 @@ export class Game {
     private readonly language: Language,
   ) {
     this.world = new World(container, () => this.hud.panels());
-    this.controls = new Controls(this.world.renderer.domElement, (action) => this.onAction(action));
+    this.controls = new Controls(
+      this.world.renderer.domElement,
+      (action) => this.onAction(action),
+      (down) => this.voice.key(down),
+    );
     this.hud = new Hud(roomId, {
       onStart: () => this.conn?.send({ type: "start" }),
       onConfigure: (settings) => this.conn?.send({ type: "configure", ...settings }),
@@ -81,6 +89,11 @@ export class Game {
       onChatDone: (sent) => {
         if (sent && this.relockAfterChat) this.controls.captureMouse();
       },
+    });
+    this.voice = new Voice(this.hud.voice, {
+      send: (msg) => this.conn?.send(msg),
+      sendAudio: (frame) => this.conn?.sendAudio(frame),
+      toast: (text) => this.hud.toast(text),
     });
   }
 
@@ -104,6 +117,7 @@ export class Game {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.voice.dispose();
     this.conn?.close();
     for (const r of this.remotes.values()) this.world.removeAvatar(r.avatar);
     this.remotes.clear();
@@ -124,6 +138,7 @@ export class Game {
         this.hud.setPlayers(this.playerList(), this.selfId);
         break;
       case "player_left":
+        this.voice.hush(msg.player_id);
         this.removeRemote(msg.player_id);
         this.hud.debug.remove(msg.player_id);
         this.hud.replies.speakerLeft(msg.player_id);
@@ -156,8 +171,12 @@ export class Game {
         this.hud.addChat(msg, this.selfId, msg.to ? this.nameOf(msg.to) : undefined);
         const avatar = msg.speaker_id === this.selfId ? this.self : this.remotes.get(msg.speaker_id)?.avatar;
         avatar?.bubble.say(msg.text);
+        if (msg.speech_id && avatar) this.voice.say(msg.speaker_id, msg.speech_id, avatar.mouth);
         break;
       }
+      case "caption":
+        this.voice.caption(msg);
+        break;
       case "bot_debug":
         this.hud.debug.update(msg);
         break;
@@ -187,6 +206,7 @@ export class Game {
     this.selfInfo = me;
     this.hud.setPlayers(this.playerList(), this.selfId);
     this.hud.setStatus("connected");
+    this.voice.welcome(msg);
   }
 
   private onSnapshot(msg: SnapshotMsg): void {
@@ -286,6 +306,7 @@ export class Game {
   private onClose(info: CloseInfo): void {
     if (this.disposed) return;
     this.world.renderer.setAnimationLoop(null);
+    this.voice.dispose();
     this.freeMouse();
     this.hud.setStatus("disconnected");
     if (info.code !== 1000) this.hud.showFatal(closeMessage(info));
@@ -341,6 +362,7 @@ export class Game {
 
     this.updateCamera();
     this.world.render();
+    this.voice.update(this.ears.set(this.pos[0], this.pos[1] + 1.4, this.pos[2]), this.world.camera);
   }
 
   private moveSelf(dt: number): void {

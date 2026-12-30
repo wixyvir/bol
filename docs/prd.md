@@ -120,7 +120,8 @@ Bots speak out loud with their own voice, and humans can answer by voice or keyb
 
 - **Bot speech:** every bot line is spoken with a voice picked for its personality and the room language, played as positional audio from the bot’s position, and still shown as a speech bubble and in the chat log.
 - **Human voice input:** push-to-talk; the speech is transcribed and sent as a normal proximity chat message, so it follows the same range and interrupt rules as typed text.
-- **Keyboard stays first-class:** typing works at any time, and a player can mute bot voices.
+- **Optional both ways:** each player chooses separately whether to hear bots and whether to talk. Both are off until they turn them on.
+- **Keyboard stays first-class:** typing works at any time.
 - **Proximity:** only players in hearing range get a bot’s audio, matching the chat rule.
 - **Provider:** Mistral Voxtral speech-to-text (realtime) and Voxtral text-to-speech.
 

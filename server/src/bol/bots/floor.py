@@ -14,6 +14,9 @@ from bol.game.room import Player, Room
 READ_START_S = 2.0
 READ_CHARS_PER_S = 14.0
 """An unhurried reader who also has a game to look at, maybe not in their first language."""
+SPEAK_START_S = 1.5
+SPEAK_CHARS_PER_S = 12.0
+"""For who listens: the time until the first word, and a little slower than most voices speak."""
 REPLY_S = 10.0
 """Time to think of an answer. Typing extends it, see :attr:`Player.typing_until`."""
 ANSWER_WAIT_S = 45.0
@@ -76,14 +79,26 @@ class Floor:
         self._queue.pop(bot.id, None)
 
     def spoke(
-        self, bot: Player, to: str | None, length: int, wants_reply: bool, now: float
+        self,
+        bot: Player,
+        to: str | None,
+        length: int,
+        wants_reply: bool,
+        now: float,
+        aloud: int = 0,
     ) -> float:
-        """The bot said ``length`` characters. Returns when its turn ends."""
+        """The bot said ``length`` characters, suggested replies included, ``aloud`` of them out
+        loud for those who listen. Returns when its turn ends."""
         self.leave_queue(bot)
-        read_at = now + (READ_START_S + length / READ_CHARS_PER_S) * self._pace
-        end = read_at + (REPLY_S * self._pace if wants_reply else 0.0)
+        read = now + (READ_START_S + length / READ_CHARS_PER_S) * self._pace
+        heard = max(read, now + SPEAK_START_S + aloud / SPEAK_CHARS_PER_S)
+        think = REPLY_S * self._pace if wants_reply else 0.0
+        end = read + think
         for human in self._listeners(bot):
-            until = end if human.id == to else read_at
+            read_at = heard if human.listening else read
+            until = read_at + think if human.id == to else read_at
+            if human.id == to:
+                end = until
             current = self._turns.get(human.id)
             answered = current is not None and current.asked and current.bot_id == bot.id
             if human.id == to or answered or current is None or current.until <= until:
