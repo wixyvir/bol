@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     bot_count: int = Field(default=3, ge=0, le=MAX_BOTS)
     """Bots per round until the host chooses; 0 turns bots off for the whole server. They need a
     language model, see :class:`LLMSettings`."""
-    bot_casting_timeout_s: float = Field(default=60.0, gt=0)
+    bot_casting_timeout_s: float = Field(default=120.0, gt=0)
     """How long players wait for new characters before written ones step in."""
     bot_carry_limit_s: float = Field(default=45.0, gt=0)
     """How long a bot can hold an object before it has to put it down."""

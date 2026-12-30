@@ -45,6 +45,8 @@ class LLMReply:
     tool_calls: tuple[ToolCall, ...] = ()
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cut_short: bool = False
+    """It ran into ``max_tokens``, maybe while still reasoning."""
 
 
 class LLM(Protocol):
@@ -102,6 +104,7 @@ class OpenAILLM:
             ),
             prompt_tokens=usage.prompt_tokens if usage else 0,
             completion_tokens=usage.completion_tokens if usage else 0,
+            cut_short=response.choices[0].finish_reason == "length",
         )
 
     async def aclose(self) -> None:

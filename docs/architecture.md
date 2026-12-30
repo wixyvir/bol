@@ -167,7 +167,7 @@ and the moods its tone. Each character then gets a part in it and a tie to anoth
 both are told their side of it. The server
 draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
 because a model left alone keeps writing the same few. A character that fails validation is
-replaced by a hand-written one; if the whole call fails or takes over 60 s, waiting for a free slot included, the round starts with a
+replaced by a hand-written one; if the whole call fails or takes over 120 s, waiting for a free slot included, the round starts with a
 hand-written cast. Bots with nothing to guard get an aim of their own, such as gossiping or bringing
 people together. Goals dealt during the wait, to someone who joins or whose target leaves, are not
 guarded by any bot, as when someone joins mid-round: starting over would let every arrival delay
@@ -177,6 +177,10 @@ With more than 4 bots, each one takes initiatives less often in proportion, only
 bots consider a line said to nobody in particular, and bots leave players alone who are already
 talking to another bot. In simulation, 10 bots ask the model about 22 times a minute, half as often
 as before, and answers to players are not slowed down.
+
+The model reasons before it writes the cast, sometimes at length, and reasoning counts towards the
+token limit. That limit is therefore far above what a cast needs, and the timeout bounds the wait. An
+answer that still runs out is logged as cut short.
 
 ## Client and scene pipeline
 

@@ -138,6 +138,7 @@ def casting_prompt(
         )
     return _template("casting.md").substitute(
         source=source,
+        setting="names the setting given above" if theme.context else "names the place you invent",
         scene=scene,
         language=_LANGUAGES[theme.language],
         mood=mood(tones) or "Whatever suits the story.",

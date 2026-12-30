@@ -39,7 +39,7 @@ class BotService:
         carry_limit_s: float = 45.0,
         debug: bool = False,
         pace: float = 1.0,
-        casting_timeout_s: float = 60.0,
+        casting_timeout_s: float = 120.0,
         speech: SpeechService | None = None,
     ) -> None:
         self.speech = speech
