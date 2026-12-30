@@ -306,7 +306,8 @@ The version goes up by one from milestone 5 (6 to 7).
 - **Indoors:** the roof disappears when you walk in, and walls between the camera and your avatar
   turn see-through. The camera sits 7 m behind the avatar, so without this it would film the
   outside of the cabin. The cave works the same way.
-- **Shadows** follow the player. They go off by themselves below 20 frames a second.
+- **Shadows** follow the player. They go off by themselves below 20 frames a second,
+  and are never on without a graphics card.
 - **The E key** puts your own goal first when it is in reach, or an object lying at the foot of the oak
   would be in the way of finding the oak.
 - **Fog** starts further away, so that the cliff can be seen from the campfire.

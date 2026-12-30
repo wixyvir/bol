@@ -212,8 +212,8 @@ The second one refuses a scene where something cannot be reached on foot. Then t
 - Where objects are and who holds them goes in a `world` message of its own, sent when you join
   and whenever it changes.
 - Walls block sight, for bots and for name tags alike. In the browser, whatever stands between the
-  camera and your avatar opens up, and roofs disappear while you are inside. A computer that draws
-  fewer than 20 frames a second loses the shadows.
+  camera and your avatar opens up, and roofs disappear while you are inside. Without a
+  graphics card there are no shadows and fewer pixels; a slow one loses the shadows too.
 - The host starts the round. The server puts everyone back at the campfire, deals the objects to
   random spots, which only bots know, and gives each human a secret goal (an object, a place or, from three players up, another player). Two
   humans never share a target, and goals are only sent to their owner until the podium.

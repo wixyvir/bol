@@ -14,6 +14,17 @@ const FALL_SPEED = 5;
 /** This many frames in a row slower than this, and the computer is asked for less. */
 const SLOW_FRAMES = 20;
 const SLOW_FRAME_S = 0.05;
+/** Fewer pixels when the processor has to draw them. */
+const SOFTWARE_PIXEL_RATIO = 0.75;
+
+/** Whether the browser has no graphics card to use. */
+function drawsInSoftware(): boolean {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl?.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return /swiftshader|llvmpipe|basic render/i.test(name);
+}
 
 /** Part of a waterfall: it goes down, then starts again at the top. */
 interface Flow {
@@ -43,8 +54,9 @@ export class World {
     private readonly container: HTMLElement,
     findPanels: () => Iterable<Element>,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const slow = drawsInSoftware();
+    this.renderer = new THREE.WebGLRenderer({ antialias: !slow });
+    this.renderer.setPixelRatio(slow ? SOFTWARE_PIXEL_RATIO : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     container.append(this.renderer.domElement);
 
@@ -59,7 +71,7 @@ export class World {
 
     this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x6a7040, 1.7));
     const { sun } = this;
-    sun.castShadow = true;
+    sun.castShadow = !slow;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.normalBias = 0.05;
     const [near, far] = [1, 2 * SUN.length()];
@@ -152,7 +164,7 @@ export class World {
     return new THREE.MeshLambertMaterial({ color, vertexColors, side, flatShading: true });
   }
 
-  /** Without a graphics card, shadows cost half of the frames: moving smoothly matters more. */
+  /** Shadows cost half of the frames on a weak graphics card: moving smoothly matters more. */
   private keepUp(dt: number): void {
     if (!this.sun.castShadow) return;
     this.slowFrames = dt > SLOW_FRAME_S ? this.slowFrames + 1 : 0;
