@@ -151,3 +151,4 @@ Bots speak out loud with their own voice, and humans can answer by voice or keyb
 3. **Vertical slice:** one scene, 2 humans and 3 bots, one goal type, proximity chat, end-to-end round.
 4. **Full prototype and playtest:** all goal types, 5 humans and 10 bots, personality generation, room language and Context, then a playtest with 3 friends against the success criterion.
 5. **Voice:** bots speak with their own voices and humans answer by push-to-talk or keyboard.
+6. **Richer world:** a larger low-poly scene (a cabin in the woods, a campfire, a waterfall, a forest) with more objects, and new actions such as open, unlock and light. See the [specification](milestone-6.md).

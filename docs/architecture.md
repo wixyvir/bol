@@ -239,7 +239,7 @@ interface is in English.
 
 ## Build plan
 
-The build goes in four milestones, each one ending in something you can play, so bot quality can be tuned early rather than at the end.
+The build goes in six milestones, each one ending in something you can play, so bot quality can be tuned early rather than at the end.
 
 **Repo layout (monorepo)**
 
@@ -264,6 +264,7 @@ bol/
 3. **First bots:** body and mind for 3 bots with hand-written personalities, tool calling, interrupts, debug overlay.
 4. **Full prototype:** personality generation from tone tags, room language and Context, 10 bots, LLM scheduler tuning, playtest with 3 friends.
 5. **Voice:** push-to-talk speech-to-text, streamed bot speech with per-bot voices and positional audio, mute toggle.
+6. **Richer world:** a cabin in the woods with a campfire, a waterfall and a forest, more objects, and new actions for players and bots. Specified in [milestone-6.md](milestone-6.md).
 
 **Best practices**
 
