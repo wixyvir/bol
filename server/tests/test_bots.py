@@ -714,6 +714,104 @@ async def test_answering_one_bot_keeps_the_others_waiting() -> None:
     assert chats(s)[-1] == (a.player.name, "Hello Ana."), "a does not queue behind b"
 
 
+async def two_pairs() -> tuple[Stage, Player]:
+    """Ana and Ben side by side, each with a bot in front of them, everyone in earshot."""
+    s = Stage(bots=2)
+    await s.start()
+    ben = s.room.join("Ben", FakeOutbox())
+    s.put(ben, 3.5, 1.5)
+    s.put(s.bots[0].player, 1.5, 3.5)
+    s.put(s.bots[1].player, 3.5, 3.5)
+    for bot in s.bots:  # only think when asked, or they use up the scripted replies
+        bot._next_thought = float("inf")  # pyright: ignore[reportPrivateUsage]
+    return s, ben
+
+
+async def test_two_humans_each_get_their_answer() -> None:
+    s, ben = await two_pairs()
+    a, b = s.bots
+    s.llm.will(call("say", text="Hello Ana."))
+    s.llm.will(call("say", text="Hello Ben."))
+    s.room.say(s.ana.id, "hi", a.player.id)
+    s.room.say(ben.id, "hi", b.player.id)
+    await s.run(1)
+    said = [(n, t) for n, t in chats(s) if n != "Ben"]
+    assert sorted(said) == sorted([(a.player.name, "Hello Ana."), (b.player.name, "Hello Ben.")]), (
+        "one conversation does not silence the other"
+    )
+
+
+async def test_one_human_asking_two_bots_hears_both_in_turn() -> None:
+    s = Stage(bots=2)
+    await s.start()
+    for n, bot in enumerate(s.bots):
+        s.put(bot.player, 1.5 + n, 3.5)
+        s.llm.will(call("say", text="Here I am.", replies=["Good", "Bad"]))
+    for bot in s.bots:
+        s.room.say(s.ana.id, "where are you?", bot.player.id)
+    await s.run(1)
+    assert len(chats(s)) == 1, "time to read the first one"
+    await s.run(6)
+    assert {n for n, _ in chats(s)} == {b.player.name for b in s.bots}
+
+
+async def test_an_answer_is_never_dropped() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("say", text="Over there."))
+    s.room.say(s.ana.id, "where is it?", s.bot.id)
+    for _ in range(29):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(1)
+    assert s.said() == []
+    for _ in range(3):
+        s.room.set_typing(s.ana.id, True)
+        await s.run(1)
+    assert s.said() == ["Over there."]
+
+
+async def test_an_answer_survives_someone_else_asking() -> None:
+    s, ben = await two_pairs()
+    bot = s.bots[0]
+    s.room.set_typing(s.ana.id, True)
+    s.llm.will(call("say", text="Hello Ana."))
+    s.llm.will(call("say", text="Hello Ben."), call("move_to", target_id="obj_lamp"))
+    s.room.say(s.ana.id, "hi", bot.player.id)
+    s.room.set_typing(s.ana.id, True)  # more to say: the answer waits
+    await s.run(1)
+    s.room.say(ben.id, "hi", bot.player.id)
+    await s.run(1)
+    s.room.set_typing(s.ana.id, False)
+    await s.run(10)
+    texts = [t for n, t in chats(s) if n != "Ben"]
+    assert sorted(texts) == ["Hello Ana.", "Hello Ben."]
+
+
+async def test_an_answer_comes_before_the_moves_it_was_planned_after() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 1.5, 3.5)
+    s.llm.will(call("pick_up", object_id="obj_lamp"), call("say", text="I will fetch it."))
+    s.room.say(s.ana.id, "a lamp, please", s.bot.id)
+    await s.run(0.5)
+    assert s.said() == ["I will fetch it."]
+
+
+async def test_whoever_was_answered_is_free_for_other_bots() -> None:
+    s, ben = await two_pairs()
+    a, b = s.bots
+    s.llm.hold = asyncio.Event()
+    s.room.say(s.ana.id, "hi", a.player.id)
+    s.room.say(ben.id, "hi", a.player.id)
+    s.llm.will(call("say", text="Hello both.", to=ben.id))
+    s.llm.hold.set()
+    await s.run(1)
+    wants_to_say(b, "Ana, look!", s.ana.id)
+    await s.run(8)
+    assert chats(s)[-1] == (b.player.name, "Ana, look!")
+
+
 async def test_a_line_nobody_had_time_for_is_dropped() -> None:
     s = Stage()
     await s.start()

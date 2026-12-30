@@ -132,7 +132,8 @@ bots is remembered but only wakes the bot it is addressed to, a few times in a r
 
 After the first playtest, bots were slowed down to human speed (`bots/floor.py`): they take turns,
 leave time to read and reply, and wait for a player who is typing. `say` also takes `replies`, up to
-three answers the player can pick instead of typing.
+three answers the player can pick instead of typing. A line only waits for the player it is for, so
+two conversations side by side do not silence each other, and an answer to a player is never dropped.
 
 **LLM scheduler**
 
