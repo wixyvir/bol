@@ -1102,6 +1102,8 @@ async def test_pace_stretches_pauses() -> None:
         (["Blueberry jam?", "Blueberry!", "The road is long.", "No blueberry left."], "blueberry"),
         (["Hello, Barnaby.", "Barnaby!", "Is Barnaby here?", "Oh, Barnaby."], ""),  # a name
         (["I am {bot}.", "{bot}!", "Ask {bot}.", "Yes, {bot}."], ""),  # its own
+        (["Before dusk.", "Not before me!", "Before what?", "Long before."], ""),  # ordinary
+        (["Encore toi ?", "Encore lui !", "Pas encore.", "Encore ?"], ""),
         (["Not with you.", "With you?", "Come with me.", "With whom?"], ""),  # too short
     ],
 )
