@@ -2,7 +2,7 @@
   {
     "name": "Mara",
     "role": "the well keeper",
-    "backstory": "She has looked after the old well since before the meadow had a name, and is certain that it listens.",
+    "backstory": "She has looked after the dry well since before the forest had a name, and is certain that it listens.",
     "traits": ["superstitious", "protective", "warm to people who are polite", "hates being rushed"],
     "honesty": "evasive",
     "voice": "female",
@@ -20,7 +20,7 @@
   {
     "name": "Ines",
     "role": "a lost surveyor",
-    "backstory": "She was sent to map the meadow three days ago, but her measurements never come out the same twice.",
+    "backstory": "She was sent to map the forest three days ago, but her measurements never come out the same twice.",
     "traits": ["precise", "helpful", "anxious", "easily distracted by details"],
     "honesty": "honest",
     "voice": "female",
@@ -38,7 +38,7 @@
   {
     "name": "Pip",
     "role": "a child who claims to be very old",
-    "backstory": "Pip knows every hiding place in the meadow and has never lost a game, mostly by changing the rules.",
+    "backstory": "Pip knows every hiding place in the forest and has never lost a game, mostly by changing the rules.",
     "traits": ["curious", "restless", "playful", "follows interesting people around"],
     "honesty": "evasive",
     "speaking_style": "Bouncy and blunt. Lots of questions. Turns everything into a game."
@@ -54,8 +54,8 @@
   },
   {
     "name": "Halvard",
-    "role": "a ferryman without a river",
-    "backstory": "The river moved one night and left his boat in the grass. He is still waiting for it to come back.",
+    "role": "a ferryman without a boat",
+    "backstory": "His boat went over the waterfall one night without him. He is still waiting for it to come back.",
     "traits": ["patient", "gloomy", "dependable", "reads bad news in the clouds"],
     "honesty": "honest",
     "voice": "male",

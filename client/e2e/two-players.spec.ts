@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { Player } from "./helpers";
 
 /** Open a fresh browser context (a separate player) and join the room at `url`. */
 async function join(browser: Browser, url: string, name: string): Promise<Page> {
@@ -42,6 +43,33 @@ test("two players join by link, see each other, and leaving frees the slot", asy
   await expect.poll(() => playerNames(host)).toEqual(["Ana"]);
   const status = await (await host.request.get(roomUrl.replace("/r/", "/api/rooms/"))).json();
   expect(status.humans).toBe(1);
+});
+
+test("a name tag cannot be read through a wall", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const ana = await Player.join(browser, path, "Ana");
+  const ben = await Player.join(browser, path, "Ben");
+  const tag = ben.page.locator(".nametag", { hasText: "Ana" });
+  await ana.walkTo([-16.2, -14.5], 0.5); // in the cabin, behind the open door
+  await ben.walkTo([-16.2, -9.5], 0.5); // in front of it
+  await expect(tag).toBeVisible();
+  await ben.walkTo([-20.5, -10.5], 0.5); // round the corner, no further away
+  await expect(tag).toBeHidden();
+  await ben.walkTo([-16.2, -9.5], 0.5);
+  await expect(tag).toBeVisible();
+});
+
+test("a page and a server of different versions say so", async ({ page, request }) => {
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  await page.routeWebSocket(/\/ws\//, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => ws.send(String(message).replace(/"protocol_version":\d+/, '"protocol_version":6')));
+  });
+  await page.goto(path);
+  await page.getByPlaceholder("Your name").fill("Ana");
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByText("not the same version")).toBeVisible();
 });
 
 test("an unknown room shows a single clear screen", async ({ page }) => {

@@ -29,6 +29,8 @@ const WALK_SPEED = 4.5;
 const INTERP_DELAY_S = 0.1;
 /** Name tags fade out beyond this, so finding a player takes some looking around. */
 const NAME_TAG_RANGE = 15;
+/** Does not compile when the server's is another one. */
+const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 7;
 
 interface Remote {
   info: PlayerInfo;
@@ -46,6 +48,9 @@ export class Game {
   private readonly remotes = new Map<string, Remote>();
   private conn: Connection | undefined;
   private grid: WalkGrid | undefined;
+  private sight: WalkGrid | undefined;
+  /** What your goal is, until you have found it. */
+  private wanted: Pick<Target, "kind" | "label"> | undefined;
   private disposed = false;
 
   private selfId = "";
@@ -104,6 +109,7 @@ export class Game {
     ]);
     if (this.disposed) return; // the player navigated away while the scene was loading
     this.grid = new WalkGrid(manifest.grid);
+    if (manifest.sight) this.sight = new WalkGrid(manifest.sight);
     this.manifest = manifest;
     for (const o of manifest.objects) this.objectNames.set(o.id, o.description || o.id);
     this.conn = new Connection(this.roomId, name, resumeToken(this.roomId), {
@@ -146,6 +152,9 @@ export class Game {
         break;
       case "snapshot":
         this.onSnapshot(msg);
+        break;
+      case "world":
+        this.objects = msg.objects;
         break;
       case "correction":
         // A correction for an older move is stale: a newer move is already in flight and the
@@ -193,6 +202,11 @@ export class Game {
   }
 
   private onWelcome(msg: WelcomeMsg): void {
+    if (msg.protocol_version !== PROTOCOL_VERSION) {
+      this.conn?.close();
+      this.hud.showFatal("This page and the server are not the same version. Reload, or restart the server.");
+      return;
+    }
     this.selfId = msg.player_id;
     saveResumeToken(this.roomId, msg.resume_token);
     this.sendInterval = 1 / msg.tick_hz;
@@ -216,7 +230,6 @@ export class Game {
       remote?.poses.push(msg.server_time, e);
       remote?.avatar.bubble.setThinking(e.thinking);
     }
-    this.objects = msg.objects;
   }
 
   private onRound(msg: RoundMsg): void {
@@ -240,6 +253,8 @@ export class Game {
 
   private onGoal(msg: GoalMsg): void {
     this.onlyWatching = msg.goal === null;
+    const goal = msg.goal?.completed ? null : msg.goal;
+    this.wanted = goal ? { kind: goal.kind, label: goal.description } : undefined;
     this.hud.setGoal(msg);
     const toast = goalToast(msg);
     if (toast) this.hud.toast(toast);
@@ -354,15 +369,23 @@ export class Game {
       r.avatar.setPose(pose.position, pose.rotation);
       r.avatar.root.visible = true;
       const { x, z } = r.avatar.root.position;
-      r.avatar.setNameVisible(Math.hypot(x - this.pos[0], z - this.pos[2]) <= NAME_TAG_RANGE);
+      r.avatar.setNameVisible(this.sees(x, z));
     }
     this.placeObjects();
     this.updateTarget();
     if (this.round?.state === "playing") this.hud.setTimer((this.roundEndsAt - now) / 1000);
 
     this.updateCamera();
+    this.world.follow(this.pos[0], this.pos[2], this.controls.distance, dt);
     this.world.render();
     this.voice.update(this.ears.set(this.pos[0], this.pos[1] + 1.4, this.pos[2]), this.world.camera);
+  }
+
+  /** Close enough to read a name, and no wall in between: the same rule as for bots. */
+  private sees(x: number, z: number): boolean {
+    const [mx, , mz] = this.pos;
+    if (Math.hypot(x - mx, z - mz) > NAME_TAG_RANGE) return false;
+    return this.sight?.segmentWalkable(mx, mz, x, z) ?? true;
   }
 
   private moveSelf(dt: number): void {
@@ -397,7 +420,7 @@ export class Game {
   private updateTarget(): void {
     const carried = this.objects.find((o) => o.held_by === this.selfId);
     const watching = this.onlyWatching && this.round?.state === "playing";
-    this.target = watching ? undefined : nearestTarget(this.pos[0], this.pos[2], this.targets());
+    this.target = watching ? undefined : nearestTarget(this.pos[0], this.pos[2], this.targets(), this.wanted);
     this.hud.setPrompt(promptLines(this.target, carried && this.objectNames.get(carried.id)));
   }
 

@@ -7,7 +7,7 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v6. Generated, do not edit.
+ * BOL WebSocket protocol v7. Generated, do not edit.
  */
 export interface Protocol {
   client:
@@ -17,6 +17,7 @@ export interface Protocol {
     | PlayerJoinedMsg
     | PlayerLeftMsg
     | SnapshotMsg
+    | WorldMsg
     | CorrectionMsg
     | SettingsMsg
     | RoundMsg
@@ -167,7 +168,7 @@ export interface TalkMsg {
  */
 export interface WelcomeMsg {
   type: "welcome";
-  protocol_version: number;
+  protocol_version: 7;
   room_id: string;
   player_id: string;
   /**
@@ -242,7 +243,7 @@ export interface PlayerLeftMsg {
   new_host_id: string | null;
 }
 /**
- * Authoritative poses of every player and object, broadcast every tick.
+ * Authoritative poses of every player, broadcast every tick.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "SnapshotMsg".
@@ -255,6 +256,15 @@ export interface SnapshotMsg {
    */
   server_time: number;
   entities: EntityState[];
+}
+/**
+ * Where every object is, sent on joining and on every change.
+ *
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "WorldMsg".
+ */
+export interface WorldMsg {
+  type: "world";
   objects: ObjectState[];
 }
 /**
@@ -264,7 +274,7 @@ export interface SnapshotMsg {
 export interface ObjectState {
   id: string;
   /**
-   * World position [x, y, z] in metres
+   * Where it lies, or was picked up when somebody carries it
    *
    * @minItems 3
    * @maxItems 3

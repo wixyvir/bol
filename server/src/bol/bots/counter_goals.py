@@ -125,7 +125,7 @@ def assign_counter_goals(
     real = [g for g in goals if g.target_id not in assigned]
     decoys = [
         *(Goal("object", o.id, o.description or o.id) for o in scene.objects),
-        *(Goal("place", p.id, p.description or p.id) for p in scene.places),
+        *(Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal),
         *(Goal("player", i, n) for i, n in names.items() if i not in bot_ids),
     ]
     decoys = [d for d in decoys if d.target_id not in targets]

@@ -80,8 +80,10 @@ def test_scene_names_come_in_the_language_of_the_room(client: TestClient) -> Non
 
 
 def test_scene_files_are_served(client: TestClient) -> None:
-    assert client.get("/scene.glb").content[:4] == b"glTF"
-    assert client.get("/scene.json").json()["version"] == 1
+    model = client.get("/scene.glb")
+    assert model.content[:4] == b"glTF"
+    assert model.headers["cache-control"] == "no-cache", "or browsers show the old scene"
+    assert client.get("/scene.json").json()["version"] == 2
 
 
 def test_two_players_see_each_other_move(client: TestClient) -> None:
@@ -136,7 +138,14 @@ def test_round_over_the_wire(client: TestClient) -> None:
         ana.send_json({"type": "interact", "target_id": "obj_nope"})
         assert _next(ana, "interaction")["outcome"] == "unknown_target"
         ana.send_json({"type": "drop"})
-        assert _next(ana, "snapshot")["objects"]
+        assert _next(ana, "snapshot")["entities"]
+
+
+def test_a_newcomer_is_told_where_the_objects_are(client: TestClient) -> None:
+    room_id = _create_room(client)
+    with client.websocket_connect(f"/ws/rooms/{room_id}") as ana:
+        ana.send_json({"type": "join", "name": "Ana"})
+        assert len(_next(ana, "world")["objects"]) == 12
 
 
 def test_reconnecting_replaces_the_old_connection(client: TestClient) -> None:

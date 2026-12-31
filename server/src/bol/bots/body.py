@@ -28,6 +28,10 @@ HIDEOUT_FREE_M = 6.0
 STROLL_AFTER_S = 5.0
 STROLL_M = 4.0
 """Roughly how far a stroll goes."""
+LONELY_M = 12.0
+"""With nobody this close, a stroll leads back to where people were last seen."""
+QUIET_WITHIN_M = 30.0
+"""How far a bot goes to find a quiet spot."""
 
 
 @dataclass(frozen=True)
@@ -417,9 +421,18 @@ class Body:
                 self._idle_since = now
         elif now - self._idle_since >= STROLL_AFTER_S:
             self._idle_since = now
-            points = [self._navigator.random_point(self._rng) for _ in range(30)]
-            goal = min(points, key=lambda p: abs(self._senses.distance(p) - STROLL_M))
+            goal = self._stroll_goal()
             self._stroll = self._navigator.find_path(self._here, goal, 0.5) or []
+
+    def _stroll_goal(self) -> Point:
+        near = self._navigator.random_point_near
+        people = [s.position for s in self._senses.players.values() if s.position is not None]
+        closest = min(people, key=self._senses.distance, default=None)
+        if closest is None or self._senses.distance(closest) <= LONELY_M:
+            points = [near(self._rng, self._here, 1.5 * STROLL_M) for _ in range(6)]
+            return min(points, key=lambda p: abs(self._senses.distance(p) - STROLL_M))
+        points = [near(self._rng, self._here, 2 * STROLL_M) for _ in range(6)]
+        return min(points, key=lambda p: math.dist(p, closest))
 
     def _quiet_spot(self) -> Point:
         """The same as last time while nobody is near it, so that the bot finds again what it hid.
@@ -428,8 +441,11 @@ class Body:
         if self._hideout and all(math.dist(self._hideout, b) > HIDEOUT_FREE_M for b in busy):
             return self._hideout
         busy += [(p.position[0], p.position[2]) for p in self._room.scene.places]
-        busy += [(o.position[0], o.position[2]) for o in self._room.scene.objects]
-        points = [self._navigator.random_point(self._rng) for _ in range(12)]
+        busy += [s.position for s in self._senses.objects.values() if s.position is not None]
+        points = [
+            self._navigator.random_point_near(self._rng, self._here, QUIET_WITHIN_M)
+            for _ in range(12)
+        ]
         self._hideout = max(points, key=lambda p: min((math.dist(p, b) for b in busy), default=0.0))
         return self._hideout
 

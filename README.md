@@ -7,9 +7,9 @@ mislead or lie.
 - Product requirements: [docs/prd.md](docs/prd.md)
 - Technical architecture and milestones: [docs/architecture.md](docs/architecture.md)
 
-**Status: milestone 5, voice.** Players join from a shared link, get a secret goal each,
+**Status: milestone 6, a richer world, first of three steps.** Players join from a shared link, get a secret goal each,
 carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
-Up to 10 bots live in the scene, each with a secret of its own. The AI invents new ones for every
+Up to 10 bots live in the scene, a cabin in the woods, each with a secret of its own. The AI invents new ones for every
 round, from the room's story and the mood the host picks. Each player can turn on voice, to hear
 the bots, to talk instead of typing, or both.
 
@@ -173,25 +173,30 @@ CI fails if the committed types are out of date.
 
 ### Scene pipeline
 
-The real scene will be modelled in Forma. Until then `tools/make_placeholder_scene.py`
-generates a small meadow that follows the same conventions. Node names in the GLB decide what
-each node is:
+`tools/make_scene.py` generates the scene, a cabin in the woods, from low-poly shapes and a fixed
+random seed: to move the well or plant more trees, change the script, not the GLB. The
+[map](docs/milestone-6-map.svg) shows what is where. Node names in the GLB decide what each node is:
 
-| Prefix    | Meaning                              | glTF extras                 |
-|-----------|--------------------------------------|-----------------------------|
-| `walk_*`  | walkable floor mesh                  |                             |
-| `obj_*`   | interactable object                  | `description`               |
-| `place_*` | goal place (empty marker node)       | `description`, `radius` (m) |
-| `spawn_*` | spawn point (empty node)             |                             |
-| other     | decoration                           |                             |
+| Prefix    | Meaning                                                | glTF extras                 |
+|-----------|--------------------------------------------------------|-----------------------------|
+| `walk_*`  | where one can walk; never drawn                        |                             |
+| `wall_*`  | blocks sight                                           |                             |
+| `roof_*`  | hidden while your own avatar is under it               |                             |
+| `flow_*`  | falls and starts again                                 | `fall` (m)                  |
+| `obj_*`   | interactable object                                    | `description`               |
+| `spot_*`  | where an object can start a round (empty node)         |                             |
+| `place_*` | named place (empty node); `goal` is false for landmarks | `description`, `radius` (m), `goal` |
+| `spawn_*` | spawn point (empty node)                               |                             |
+| other     | decoration                                             |                             |
 
-After replacing `assets/scene.glb`, rebuild the manifest (a test fails if you forget):
+After a change, make the scene and its manifest again (a test fails if you forget the second):
 
 ```bash
+uv run --project server --group tools python tools/make_scene.py
 uv run --project server --group tools python tools/build_scene.py
 ```
 
-Then translate the new descriptions in `assets/names.json` (a test lists what is missing).
+The second one refuses a scene where something cannot be reached on foot. Then translate the new descriptions in `assets/names.json` (a test lists what is missing).
 
 ## How it works
 
@@ -204,8 +209,13 @@ Then translate the new descriptions in `assets/names.json` (a test lists what is
   sends a `correction` when a move is rejected.
 - Each room ticks at 20 Hz and broadcasts a `snapshot` of every player; clients draw others
   about 100 ms in the past and interpolate between snapshots for smooth motion.
-- The host starts the round. The server puts everyone and every object back in place and deals
-  each human a secret goal (an object, a place or, from three players up, another player). Two
+- Where objects are and who holds them goes in a `world` message of its own, sent when you join
+  and whenever it changes.
+- Walls block sight, for bots and for name tags alike. In the browser, whatever stands between the
+  camera and your avatar opens up, and roofs disappear while you are inside. Without a
+  graphics card there are no shadows and fewer pixels; a slow one loses the shadows too.
+- The host starts the round. The server puts everyone back at the campfire, deals the objects to
+  random spots, which only bots know, and gives each human a secret goal (an object, a place or, from three players up, another player). Two
   humans never share a target, and goals are only sent to their owner until the podium.
 - `interact` is the one action for everything: it picks up an object, hands the carried one to a
   player, or completes your goal. The server checks range, ownership and goals. Being handed the

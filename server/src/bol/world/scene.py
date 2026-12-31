@@ -5,12 +5,14 @@ what is rendered.
 """
 
 import math
+from functools import cached_property
+from itertools import accumulate
 from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 Vec3 = tuple[float, float, float]
 Names = dict[str, dict[str, str]]
@@ -29,6 +31,7 @@ class SceneEntity(_Model):
 
 class PlaceEntity(SceneEntity):
     radius: float = Field(gt=0, description="Horizontal radius of the marker volume, in metres")
+    goal: bool = Field(default=True, description="False for landmarks: finding them is no search")
 
 
 class WalkGrid(_Model):
@@ -98,26 +101,61 @@ class WalkGrid(_Model):
                 return False
         return True
 
+    @cached_property
+    def _blocked(self) -> list[list[int]]:
+        """Number of ``.`` cells above and to the left of each corner of the grid."""
+        sums = [[0] * (self.width + 1)]
+        for row in self.rows:
+            line = accumulate((c == "." for c in row), initial=0)
+            sums.append([a + b for a, b in zip(sums[-1], line, strict=True)])
+        return sums
+
+    def all_free_between(self, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """True when no cell of the whole rectangle between two points is ``.``. Much cheaper
+        than following the line, and enough of an answer nearly everywhere."""
+        (i0, j0), (i1, j1) = self.cell_of(x0, z0), self.cell_of(x1, z1)
+        (i0, i1), (j0, j1) = sorted((i0, i1)), sorted((j0, j1))
+        if i0 < 0 or j0 < 0 or i1 >= self.width or j1 >= self.height:
+            return False
+        s = self._blocked
+        return s[j1 + 1][i1 + 1] - s[j0][i1 + 1] - s[j1 + 1][i0] + s[j0][i0] == 0
+
 
 class SceneManifest(_Model):
     version: int = MANIFEST_VERSION
     name: str
     grid: WalkGrid
+    sight: WalkGrid | None = Field(
+        default=None, description="Same cells, ``#`` where one can see through; null for no walls"
+    )
     spawns: list[SceneEntity] = Field(min_length=1)
     objects: list[SceneEntity] = []
+    spots: list[SceneEntity] = Field(
+        default=[], description="Where objects can start; without any, they start where they are"
+    )
     places: list[PlaceEntity] = []
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.version != MANIFEST_VERSION:
             raise ValueError(f"unsupported manifest version {self.version}")
-        ids = [e.id for e in (*self.spawns, *self.objects, *self.places)]
+        ids = [e.id for e in (*self.spawns, *self.objects, *self.places, *self.spots)]
         if len(ids) != len(set(ids)):
             raise ValueError("entity ids must be unique")
         for s in self.spawns:
             if not self.grid.is_walkable(s.position[0], s.position[2]):
                 raise ValueError(f"spawn {s.id} is not on a walkable cell")
+        if self.spots and len(self.spots) < len(self.objects):
+            raise ValueError("there are fewer spots than objects")
         return self
+
+    def sees(self, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """True when no wall stands between two points, however far apart they are."""
+        return (
+            self.sight is None
+            or self.sight.all_free_between(x0, z0, x1, z1)
+            or self.sight.segment_walkable(x0, z0, x1, z1)
+        )
 
     def named(self, names: Names, language: str) -> Self:
         """The same scene with its objects and places named in another language. Anything without

@@ -14,14 +14,21 @@ export interface Target {
 
 /**
  * Nearest target in range. Places only count when nothing else is in reach: their radius is
- * large, so an object lying by the well must win over the well itself.
+ * large, so an object lying by the well must win over the well itself. What you are looking for
+ * (``wanted``) wins over everything: nothing lying around may be in the way of finding it.
  */
-export function nearestTarget(x: number, z: number, targets: Iterable<Target>): Target | undefined {
+export function nearestTarget(
+  x: number,
+  z: number,
+  targets: Iterable<Target>,
+  wanted?: Pick<Target, "kind" | "label">,
+): Target | undefined {
   let best: Target | undefined;
   let bestScore = Infinity;
   for (const t of targets) {
     const distance = Math.hypot(t.x - x, t.z - z);
     if (distance > t.range) continue;
+    if (t.kind === wanted?.kind && t.label === wanted.label) return t;
     const score = distance + (t.kind === "place" ? 1000 : 0);
     if (score < bestScore) {
       best = t;

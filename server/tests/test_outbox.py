@@ -28,7 +28,7 @@ class StuckWebSocket:
 
 
 def _snapshot(tick: int) -> SnapshotMsg:
-    return SnapshotMsg(tick=tick, server_time=float(tick), entities=[], objects=[])
+    return SnapshotMsg(tick=tick, server_time=float(tick), entities=[])
 
 
 def _outbox(ws: StuckWebSocket, max_queue: int = 8) -> WebSocketOutbox:

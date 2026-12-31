@@ -90,6 +90,10 @@ class Trigger:
         self.events = [*self.events, *events][-MAX_EVENTS:]
 
 
+HOME_M = 25.0
+"""Bots start within this distance of the players, or a round would begin with a search for them."""
+
+
 class Bot:
     """Also the player's outbox: a bot hears exactly the messages a client would get. And the
     voice of its body, which decides when a planned line comes up."""
@@ -115,7 +119,7 @@ class Bot:
         self._asker: str | None = None
         """The human who last spoke to the bot."""
         self.personality = personality
-        x, z = navigator.random_point(rng)
+        x, z = navigator.random_point_near(rng, _middle(room), HOME_M)
         self.player = room.add_bot(personality.name, self, (x, 0.0, z), bot_id)
         self._room = room
         self._scheduler = scheduler
@@ -164,6 +168,7 @@ class Bot:
             story,
         )
         self._tags = {"round": round_id, "bot": self.player.name}
+        self._senses.look_around()
         self._senses.look()
         # Spread the first thoughts, so bots do not all move and speak at once.
         self._idle_at = self._room.clock() + self._rng.uniform(1.0, 10.0)
@@ -614,6 +619,12 @@ class Bot:
             actions=self._actions,
             latency_s=self._latency_s,
         )
+
+
+def _middle(room: Room) -> tuple[float, float]:
+    """The middle of the spawn points, where everyone starts."""
+    spawns = [s.position for s in room.scene.spawns]
+    return sum(x for x, _, _ in spawns) / len(spawns), sum(z for _, _, z in spawns) / len(spawns)
 
 
 def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:

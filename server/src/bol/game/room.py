@@ -42,6 +42,7 @@ from bol.net.protocol import (
     SnapshotMsg,
     Standing,
     WelcomeMsg,
+    WorldMsg,
 )
 from bol.world.scene import SceneManifest
 
@@ -141,7 +142,7 @@ class Player:
 
 @dataclass
 class WorldObject:
-    """A prop that can be carried. While held, its position is its holder's."""
+    """A prop that can be carried. While held, it keeps the position it was taken from."""
 
     id: str
     position: tuple[float, float, float]
@@ -202,6 +203,8 @@ class Room:
     empty_since: float | None = None
     round: Round = field(init=False)
     objects: dict[str, WorldObject] = field(init=False)
+    _told: list[ObjectState] = field(default_factory=list[ObjectState], init=False)
+    """The objects as everyone was last told."""
     _seats: dict[str, str] = field(default_factory=dict[str, str], init=False)
     """Player id by resume token, for everyone present or with a goal to come back to."""
     _joins: int = field(default=0, init=False)
@@ -266,6 +269,7 @@ class Room:
         elif self.state is RoundState.GENERATING:
             self.round.come_back(player.id, player.name)  # goals are handed out at the start
         outbox.send(self._round_msg())
+        outbox.send(WorldMsg(objects=self._object_states()))
         # %r escapes control characters, so user input can never forge log lines.
         log.info("room %s: %r joined as %s (%d players)", self.id, name, player.id, len(self))
         return player
@@ -281,6 +285,7 @@ class Room:
         if self.round.playing:
             self._send_goal(player, "assigned")
         outbox.send(self._round_msg())
+        outbox.send(WorldMsg(objects=self._object_states()))
         log.info("room %s: %s reconnected", self.id, player.id)
         return player
 
@@ -502,7 +507,12 @@ class Room:
         log.info("room %s: round started with %d players", self.id, len(self))
 
     def _objects_at_start(self) -> dict[str, WorldObject]:
-        return {o.id: WorldObject(o.id, o.position) for o in self.scene.objects}
+        """Dealt to random spots, if the scene has any, so that nobody knows them by heart."""
+        objects = self.scene.objects
+        spots = self.rng.sample(self.scene.spots, len(objects)) if self.scene.spots else objects
+        return {
+            o.id: WorldObject(o.id, spot.position) for o, spot in zip(objects, spots, strict=True)
+        }
 
     def _respawn(self, player: Player, position: tuple[float, float, float]) -> None:
         player.position, player.rotation = position, 0.0
@@ -764,22 +774,23 @@ class Room:
             return  # nobody is watching: bots pause too, which also saves model calls
         if self.bots is not None and self.round.playing:
             self.bots.step()
+        objects = self._object_states()
+        if objects != self._told:
+            self._told = objects
+            self._broadcast(WorldMsg(objects=objects))
         self._broadcast(
             SnapshotMsg(
                 tick=self.tick,
                 server_time=self.clock(),
                 entities=[p.state() for p in self.players.values()],
-                objects=[self._object_state(o) for o in self.objects.values()],
             )
         )
 
-    def _object_state(self, obj: WorldObject) -> ObjectState:
-        holder = self.players.get(obj.held_by) if obj.held_by else None
-        return ObjectState(
-            id=obj.id,
-            position=holder.position if holder else obj.position,
-            held_by=obj.held_by,
-        )
+    def _object_states(self) -> list[ObjectState]:
+        return [
+            ObjectState(id=o.id, position=o.position, held_by=o.held_by)
+            for o in self.objects.values()
+        ]
 
     def start(self) -> None:
         if self._task is None:

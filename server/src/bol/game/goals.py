@@ -31,7 +31,7 @@ def possible_goals(
     """Every goal ``player_id`` could get, by kind. ``players`` maps ids to display names."""
     goals: dict[GoalKind, list[Goal]] = {
         "object": [Goal("object", o.id, o.description or o.id) for o in scene.objects],
-        "place": [Goal("place", p.id, p.description or p.id) for p in scene.places],
+        "place": [Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal],
         "player": [],
     }
     if len(players) >= MIN_PLAYERS_FOR_PLAYER_GOALS:

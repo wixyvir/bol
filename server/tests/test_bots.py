@@ -26,6 +26,7 @@ from bol.game.text import speakable
 from bol.llm.client import LLMError, LLMReply, LLMRequest, ToolCall
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import BotDebugMsg, ChatMsg, PlayerJoinedMsg, PlayerLeftMsg, SnapshotMsg
+from bol.world.scene import SceneEntity
 
 from .conftest import FakeClock, FakeOutbox, game_scene
 
@@ -266,6 +267,73 @@ async def test_a_hidden_object_is_hidden_from_bots_too() -> None:
     senses.look()
     assert senses.where("obj_lamp") == (8.5, 2.5)
     assert "a lamp (obj_lamp): out of sight, last known" in senses.describe()
+
+
+async def test_walls_hide_things_from_bots() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 8.5, 1.5)
+    s.put(s.ana, 1.5, 1.5)
+    senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
+    senses.look()
+    assert senses.players[s.ana.id].visible and senses.objects["obj_lamp"].visible
+    grid = s.room.scene.grid
+    wall = grid.model_copy(update={"rows": ["#####.####"] * 10})
+    s.room.scene = s.room.scene.model_copy(update={"sight": wall})
+    senses.look()
+    assert not senses.players[s.ana.id].visible, "behind the wall"
+    assert senses.objects["obj_lamp"].visible, "on this side of it"
+
+
+async def test_bots_do_not_notice_who_comes_close_behind_a_wall() -> None:
+    s = Stage()
+    await s.start()
+    s.put(s.bot, 6.5, 1.5)
+    s.put(s.ana, 0.5, 9.5)
+    senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
+    grid = s.room.scene.grid
+    wall = grid.model_copy(update={"rows": ["#####.####"] * 10})
+    s.room.scene = s.room.scene.model_copy(update={"sight": wall})
+    senses.look()
+    s.put(s.ana, 4.5, 1.5)
+    assert senses.look() == [], "2 m away, on the other side"
+    s.room.scene = s.room.scene.model_copy(update={"sight": None})
+    assert [n.human_id for n in senses.look()] == [s.ana.id], "as soon as they can see each other"
+
+
+async def test_bots_know_where_objects_start_in_every_round() -> None:
+    s = Stage()
+    spots = [SceneEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
+    s.room.scene = s.room.scene.model_copy(update={"spots": spots})
+    for _ in range(3):
+        await s.start()
+        senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
+        for obj in s.room.objects.values():
+            assert senses.where(obj.id) == (obj.position[0], obj.position[2])
+        s.clock.advance(s.room.round.duration_s)
+        s.room.step()
+
+
+async def test_places_far_away_are_named_without_a_distance() -> None:
+    s = Stage()
+    await s.start()
+    senses = s.bots[0]._senses  # pyright: ignore[reportPrivateUsage]
+    s.put(s.bot, 4.5, 4.5)
+    assert "- the well (place_well): 4 m away" in senses.describe()
+    s.put(s.bot, 4.5, -40)
+    text = senses.describe()
+    assert "- the well (place_well)\n" in text + "\n"
+    assert "You are in the open, the well is the closest place." in text
+
+
+def test_bots_do_not_guard_landmarks_for_nothing() -> None:
+    scene = game_scene()
+    well = scene.places[0].model_copy(update={"goal": False})
+    scene = scene.model_copy(update={"places": [well]})
+    names = {f"b{n}": f"Bot {n}" for n in range(8)}
+    for seed in range(20):
+        found = assign_counter_goals(list(names), [], names, scene, random.Random(seed))
+        assert "mislead_place" not in {g.kind for g in found.values()}
 
 
 # ---------------------------------------------------------------------- talking

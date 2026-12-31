@@ -56,7 +56,7 @@ X grows to the east and Z to the south, in metres, with (0, 0) at the centre.
 | `place_cabin` | the log cabin | -18, -16 | 4.5 | no |
 | `place_waterfall` | the waterfall | 22, -26.5 | 6.5 | no |
 | `place_footbridge` | the wooden footbridge | 23.5, 0 | 2.5 | no |
-| `place_cave` | the cave behind the waterfall | 21.5, -35.25 | 2.5 | yes |
+| `place_cave` | the cave behind the waterfall | 21.5, -36.5 | 2.5 | yes |
 | `place_stones` | the circle of standing stones | 33, 12 | 3.5 | yes |
 | `place_oak` | the hollow oak | -30, 28 | 2.5 | yes |
 | `place_well` | the dry well | -31, 1 | 2.5 | yes |
@@ -69,7 +69,7 @@ search. Everybody needs them to give directions. The other five can be goals, on
 - **Waterfall and cave:** water falls from the northern cliff into a pool. The way into the cave
   starts on the west bank and turns behind the water, so it cannot be seen from the front.
 - **Stream:** it cuts off the east bank, which can be reached by the footbridge, by stepping
-  stones in the south.
+  stones in the south. The ledge behind the waterfall is a third way across, for those who know it.
 - **Forest:** about 270 trees, thinner along the paths. Only trunks block the way.
 - **Campfire:** everybody starts in a ring around it, at 15 spawn points for 5 humans and 10 bots.
 
@@ -270,7 +270,7 @@ neither the server nor CI needs Blender.
   sight, with the same cells as the walkable one. `build_scene.py` works out a door's cells from its mesh.
 - The build fails if a spot, a fixture or a place cannot be reached from the spawn points.
 - `names.json` needs all 29 descriptions in the 6 other languages. A test already checks this.
-- The meadow moves to the tests as a small, fast scene.
+- The meadow is gone: tests use a scene of 10 by 10 m made in code, or the real one.
 
 ### Server
 
@@ -281,8 +281,9 @@ neither the server nor CI needs Blender.
   the door when its next steps cross one.
 - **Pathfinding:** a search on a mock-up of this map took 4 ms at the median and 37 ms at
   worst, up from 1 and 6 ms on the meadow. A tick lasts 50 ms. A search for a spot that cannot be
-  reached took 92 ms. So at most one search runs per tick, failed ones are remembered for a few
-  seconds, and the search itself has to get about twice as fast.
+  reached took 92 ms. As built, the search is four times as fast: 1 ms at the median and 11 ms at
+  worst on the real map, for paths about 3% longer than the shortest. What cannot be reached is known
+  at once. With 10 bots the longest tick took 7 ms, so searches need no queue.
 
 ### Protocol
 
@@ -295,6 +296,9 @@ The version goes up by one from milestone 5 (6 to 7).
 | Server → client | `snapshot` | No longer carries objects |
 | Server → client | `interaction` | New outcomes such as `opened`, `locked`, `lit`, `filled`, `doorway_blocked`, `cannot_use` |
 
+- **Each player only gets the objects they can see or have seen**, from the second pull request on.
+  The first one still sends every position to everyone, as before, so a modified client could go
+  straight to its goal.
 - **What is in a closed container is not sent**, not even its position. Clients hide any object that
   `world` does not list. Otherwise a modified client would see through every lid.
 - With 15 players, a snapshot is about 1.8 KB today. Twelve objects in it would make 2.4 KB, 20 times
@@ -305,7 +309,10 @@ The version goes up by one from milestone 5 (6 to 7).
 - **Indoors:** the roof disappears when you walk in, and walls between the camera and your avatar
   turn see-through. The camera sits 7 m behind the avatar, so without this it would film the
   outside of the cabin. The cave works the same way.
-- **Shadows** follow the player. Today they only cover the middle 50 m.
+- **Shadows** follow the player. They go off by themselves below 20 frames a second,
+  and are never on without a graphics card.
+- **The E key** puts your own goal first when it is in reach, or an object lying at the foot of the oak
+  would be in the way of finding the oak.
 - **Fog** starts further away, so that the cliff can be seen from the campfire.
 - **Light:** late afternoon. The fire and the lit lantern are the only other lights, without shadows.
 - **Movement:** doors swing, water and flames move with simple animated meshes.
@@ -381,4 +388,5 @@ Confirmed on 2026-12-30:
 3. Humans can get the new kind of goal.
 4. Objects start in different spots each round.
 
-Building starts once the open pull requests are merged.
+The first of the three pull requests, the place, is built. Bots are told the distance to a place
+only within 15 m, and they start within 25 m of the campfire so that nobody begins alone.
