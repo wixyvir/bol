@@ -9,7 +9,11 @@ const fakeLlmPort = port + 2;
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 60_000,
+  // Every page renders the forest without a GPU. Side by side they starve each other, to the
+  // point where a key is let go a second late, so CI runs one test at a time.
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  ...(process.env.CI ? { workers: 1 } : {}),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {

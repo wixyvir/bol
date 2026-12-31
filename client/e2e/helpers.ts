@@ -121,7 +121,11 @@ export class Player {
     const held = new Set<string>();
     // A long way takes minutes at a few frames per second: only standing still means stuck.
     let [last, since] = [this.position(), Date.now()];
-    while (!isAt(this.position(), goal, range)) {
+    for (;;) {
+      if (isAt(this.position(), goal, range)) {
+        await this.stop(held); // a slow page lets go of the keys late, and walks on meanwhile
+        if (isAt(this.position(), goal, range)) return;
+      }
       if (distance(this.position(), last) > 0.5) [last, since] = [this.position(), Date.now()];
       if (Date.now() - since > 20_000) throw new Error(`stuck at ${last} on the way to ${goal}`);
       // Plan again from where we are: software rendering runs at a few frames per second, so
@@ -142,7 +146,16 @@ export class Player {
       }
       await this.page.waitForTimeout(20);
     }
+  }
+
+  /** Let go of the keys and wait until the server sees us stand still. */
+  private async stop(held: Set<string>): Promise<void> {
     for (const key of held) await this.page.keyboard.up(key);
+    held.clear();
+    for (let last: Point | undefined; !last || distance(last, this.position()) > 0.01; ) {
+      last = this.position();
+      await this.page.waitForTimeout(300);
+    }
   }
 
   /** Open a closed door that is in reach, as every way through one leads there on purpose. */
@@ -151,8 +164,8 @@ export class Player {
       (f) => f.kind === "door" && this.status(f.id) === "closed" && distance(here, at(f.position)) < 1.6,
     );
     if (!door) return;
-    for (const key of held) await this.page.keyboard.up(key);
-    held.clear();
+    await this.stop(held);
+    if (distance(this.position(), at(door.position)) >= 1.6) return; // walked past it: come back
     await expect(this.page.locator(".prompt")).toContainText(`E: open ${door.description}`);
     await this.page.keyboard.press("KeyE");
     await expect.poll(() => this.status(door.id)).toBe("open");

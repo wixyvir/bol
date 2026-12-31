@@ -114,6 +114,7 @@ test("things are put away in a cupboard, and nobody is told what is in there", a
   await ana.page.keyboard.press("Shift+KeyE");
   await expect.poll(() => ana.status("fix_cupboard")).toBe("closed");
   await expect.poll(() => ana.knows(id)).toBe(false);
+  await expect(prompt).toContainText("E: open the kitchen cupboard"); // the page has caught up
 
   await ana.page.keyboard.press("KeyE");
   await expect(prompt).toContainText(`take ${what}`);

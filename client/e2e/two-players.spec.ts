@@ -16,7 +16,6 @@ async function playerNames(page: Page): Promise<string[]> {
 }
 
 test("two players join by link, see each other, and leaving frees the slot", async ({ browser }) => {
-  test.setTimeout(180_000); // two pages load a whole forest with software rendering
   const host = await (await browser.newContext()).newPage();
   await host.goto("/");
   await host.getByRole("button", { name: "Create a room" }).click();
