@@ -87,9 +87,9 @@ def sparks() -> tuple[str, ...]:
 @lru_cache
 def ordinary_words() -> frozenset[str]:
     """Words of six letters or more that say nothing about a topic, in any language, such as
-    "before": nobody can talk without them."""
+    "before": nobody can talk without them. Case-folded, as the lines they are compared to."""
     lists = json.loads((files(__name__) / "ordinary_words.json").read_text(encoding="utf-8"))
-    return frozenset(" ".join(lists.values()).split())
+    return frozenset(" ".join(lists.values()).casefold().split())
 
 
 def mood(tones: Sequence[Tone]) -> str:
