@@ -58,7 +58,7 @@ test("a name tag cannot be read through a wall", async ({ browser, request }) =>
   await expect(tag).toBeHidden();
   await ben.walkTo([-16.2, -9.5], 0.5);
   await expect(tag).toBeVisible();
-  await ben.walkTo([-16.2, -10.6], 0.4);
+  await ben.walkToFixture("fix_cabin_door");
   await expect(ben.page.locator(".prompt")).toContainText("E: close the cabin door");
   await ben.page.keyboard.press("KeyE");
   await expect(tag).toBeHidden();
@@ -66,14 +66,23 @@ test("a name tag cannot be read through a wall", async ({ browser, request }) =>
 
 test("a page and a server of different versions say so", async ({ page, request }) => {
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const crashes: Error[] = [];
+  page.on("pageerror", (error) => crashes.push(error));
+  // A server from before there were doors.
+  const old = (json: string) => JSON.stringify({ ...JSON.parse(json), fixtures: undefined });
+  await page.route(/\/scene\.json/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: old(await response.text()) });
+  });
   await page.routeWebSocket(/\/ws\//, (ws) => {
     const server = ws.connectToServer();
-    server.onMessage((message) => ws.send(String(message).replace(/"protocol_version":\d+/, '"protocol_version":6')));
+    server.onMessage((m) => ws.send(old(String(m)).replace(/"protocol_version":\d+/, '"protocol_version":6')));
   });
   await page.goto(path);
   await page.getByPlaceholder("Your name").fill("Ana");
   await page.getByRole("button", { name: "Join" }).click();
   await expect(page.getByText("not the same version")).toBeVisible();
+  expect(crashes).toEqual([]);
 });
 
 test("an unknown room shows a single clear screen", async ({ page }) => {

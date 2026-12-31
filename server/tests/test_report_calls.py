@@ -36,6 +36,8 @@ def test_report_counts_what_bots_do_and_what_went_wrong(tmp_path: Path) -> None:
         request = LLMRequest("s", prompt, tags={"round": "r-1", "bot": "Mo", "trigger": "idle"})
         reply = LLMReply(tool_calls=(ToolCall("open", "{}"), ToolCall("say", "{}")))
         calls.record(request, reply, "ok", 1)
+    cast = LLMRequest("s", "u", tags={"round": "r-1", "trigger": "casting"})
+    calls.record(cast, LLMReply(tool_calls=(ToolCall("cast", "{}"),)), "ok", 1)
     calls.close()
     assert report(path)[-1] == "  actions: open 2, say 2; 1 refused, 2 plans failed"
 

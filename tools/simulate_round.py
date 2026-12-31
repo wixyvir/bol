@@ -1,6 +1,6 @@
 """Play a 10 minute round in fast forward, bots driven by the stand-in model, and report load.
 
-One player walks up to a bot and says something every 20 seconds. The numbers show how often bots
+Every 20 seconds, one player walks up to a bot and says something. The numbers show how often bots
 ask the model and how long ticks take, not how well they play::
 
     uv run --project server python tools/simulate_round.py 3 10    # with 3, then with 10 bots
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import random
 import sys
 import time
@@ -20,15 +21,21 @@ from fake_llm import decide, invent
 from bol.bots.crew import BotService
 from bol.config import REPO_ROOT
 from bol.game.room import GameRules, MovementRules, Room
+from bol.game.room import Player as RoomPlayer
 from bol.game.settings import GameSettings
 from bol.llm.client import LLMReply, LLMRequest, ToolCall
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import ChatMsg, ServerMessage, WelcomeMsg
+from bol.world.navigation import Navigator
 from bol.world.scene import load_manifest
 
 TICK_HZ = 20
 ROUND_S = 600
 LATENCY_S = 2.0
+ASK_EVERY_S = 20
+WALK_SPEED = 5.0
+TALK_M = 3.0
+"""How near the player goes before asking: from the middle of the map, few would hear a thing."""
 
 
 class Clock:
@@ -67,6 +74,7 @@ class Player:
         self.heard = 0
         self.asked_at: float | None = None
         self.waits: list[float] = []
+        self.asked = 0
 
     def send(self, msg: ServerMessage) -> None:
         if isinstance(msg, WelcomeMsg):
@@ -81,7 +89,42 @@ class Player:
     def replaced(self) -> None: ...
 
 
-async def simulate(bots: int) -> None:
+class Walker:
+    """Walks up to one bot after the other like a player would, opening doors, and asks."""
+
+    def __init__(self, room: Room, me: RoomPlayer, ears: Player, rng: random.Random) -> None:
+        self._room, self._me, self._ears, self._rng = room, me, ears, rng
+        self._navigator = Navigator(room.scene)
+        self._bot: RoomPlayer | None = None
+
+    def choose(self) -> None:
+        bots = [p for p in self._room.players.values() if p.kind == "bot"]
+        self._bot = self._rng.choice(bots) if bots else None
+
+    def step(self, dt: float) -> None:
+        if self._bot is None:
+            return
+        (x, y, z), (bx, _, bz) = self._me.position, self._bot.position
+        path = self._navigator.find_path((x, z), (bx, bz), TALK_M)
+        if path is None:
+            self._bot = None  # no way there
+            return
+        if not path:
+            self._bot = None
+            self._ears.asked += 1
+            self._ears.asked_at = self._room.clock()
+            self._room.say(self._me.id, "Hello, what do you know?")
+            return
+        tx, tz = path[0]
+        far = math.dist((x, z), (tx, tz))
+        share = min(WALK_SPEED * dt / far, 1.0) if far else 1.0
+        x1, z1 = x + (tx - x) * share, z + (tz - z) * share
+        if door := self._room.door_between(x, z, x1, z1):
+            self._room.interact(self._me.id, door.id, "open")
+        self._room.apply_move(self._me.id, (x1, y, z1), 0.0, self._me.last_seq + 1)
+
+
+async def simulate(bots: int, round_s: int = ROUND_S) -> Player:
     clock, rng = Clock(), random.Random(bots)
     llm = InstantLLM(clock, rng)
     scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
@@ -92,7 +135,7 @@ async def simulate(bots: int) -> None:
         max_humans=5,
         tick_hz=TICK_HZ,
         clock=clock,
-        game=GameRules(round_duration_s=ROUND_S),
+        game=GameRules(round_duration_s=round_s),
         rng=rng,
         settings=GameSettings(bot_count=bots),
     )
@@ -103,16 +146,13 @@ async def simulate(bots: int) -> None:
     while not room.round.playing:
         clock.now += 1 / TICK_HZ
         await asyncio.sleep(0)
+    walker = Walker(room, player, ana, rng)
     ticks: list[float] = []
     while room.round.playing:
-        if len(ticks) % (20 * TICK_HZ) == 0:
-            # Next to one of them: from the middle of the map, few would hear a thing.
-            player.position = rng.choice(
-                [p for p in room.players.values() if p.kind == "bot"]
-            ).position
-            ana.asked_at = clock()
-            room.say(player.id, "Hello, what do you know?")
+        if len(ticks) % (ASK_EVERY_S * TICK_HZ) == 0:
+            walker.choose()
         clock.now += 1 / TICK_HZ
+        walker.step(1 / TICK_HZ)
         started = time.perf_counter()
         room.step()
         ticks.append(time.perf_counter() - started)
@@ -121,13 +161,14 @@ async def simulate(bots: int) -> None:
     ticks.sort()
     calls = sum(llm.triggers.values())
     print(
-        f"{bots} bots: {calls * 60 / ROUND_S:.0f} calls a minute {dict(llm.triggers)}, "
-        f"{ana.heard * 60 / ROUND_S:.1f} lines heard a minute, answers after "
-        f"{sum(ana.waits) / max(len(ana.waits), 1):.1f} s ({len(ana.waits)} of {ROUND_S // 20}), "
+        f"{bots} bots: {calls * 60 / round_s:.0f} calls a minute {dict(llm.triggers)}, "
+        f"{ana.heard * 60 / round_s:.1f} lines heard a minute, answers after "
+        f"{sum(ana.waits) / max(len(ana.waits), 1):.1f} s ({len(ana.waits)} of {ana.asked}), "
         f"tick {sum(ticks) / len(ticks) * 1000:.2f} ms on average, "
         f"{ticks[int(len(ticks) * 0.99)] * 1000:.1f} ms at the 99th percentile, "
         f"{ticks[-1] * 1000:.0f} ms at worst"
     )
+    return ana
 
 
 if __name__ == "__main__":

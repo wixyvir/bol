@@ -9,6 +9,7 @@ from typing import Protocol
 
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
+from bol.world.fixtures import Fixture
 from bol.world.navigation import Navigator, Point
 
 WALK_SPEED = 2.0
@@ -538,8 +539,8 @@ class Body:
     def _walk(self, goal: Point, within: float, dt: float) -> bool | None:
         if self._navigator.is_at(self._here, goal, within):
             door = self._room.door_between(*self._here, *goal)
-            if door is not None and _flat(door.entity.position) != goal:
-                self._room.interact(self._player.id, door.id, "open")
+            if door is not None and _flat(door.entity.position) != goal and not self._opens(door):
+                return False
             self._face(goal)
             self._path = None
             return True
@@ -549,11 +550,16 @@ class Body:
             self._path_goal = goal
             if not self._path:
                 return False
-        self._advance(self._path, dt)
-        return None
+        return None if self._advance(self._path, dt) else False
 
-    def _advance(self, path: list[Point], dt: float, strolling: bool = False) -> None:
-        """Walk along the path, consuming it. Closed doors are opened in passing."""
+    def _opens(self, door: Fixture) -> bool:
+        """Open a door in passing. False when it stays closed."""
+        self._room.interact(self._player.id, door.id, "open")
+        return door.is_open
+
+    def _advance(self, path: list[Point], dt: float, strolling: bool = False) -> bool:
+        """Walk along the path, consuming it. Closed doors are opened in passing; False, and no
+        step further, in front of one that stays closed."""
         left = WALK_SPEED * dt
         while path and left > 0:
             x, z = self._here
@@ -561,11 +567,10 @@ class Body:
             distance = math.dist((x, z), (tx, tz))
             ahead = min(DOOR_AHEAD_M / distance, 1.0) if distance > 0 else 1.0
             door = self._room.door_between(x, z, x + (tx - x) * ahead, z + (tz - z) * ahead)
-            if door is not None:
-                if strolling:  # it has no business behind closed doors
-                    path.clear()
-                    return
-                self._room.interact(self._player.id, door.id, "open")
+            # On a stroll, it has no business behind closed doors.
+            if door is not None and (strolling or not self._opens(door)):
+                path.clear()
+                return False
             if distance > 0:
                 self._face((tx, tz))
             if distance <= left:
@@ -575,6 +580,7 @@ class Body:
                 tx, tz = x + (tx - x) * left / distance, z + (tz - z) * left / distance
                 left = 0
             self._player.position = (tx, self._player.position[1], tz)
+        return True
 
     def _idle(self, now: float, dt: float) -> None:
         """Stroll around, so a bot without orders never looks switched off."""

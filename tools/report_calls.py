@@ -31,8 +31,8 @@ def actions(calls: list[tuple[object, ...]]) -> list[str]:
     # Read back from what bots remember, where each of these has the time it happened.
     refused: set[tuple[object, str]] = set()
     failed: set[tuple[object, str]] = set()
-    for *_, tool_calls, prompt, bot in calls:
-        if tool_calls:
+    for trigger, *_, tool_calls, prompt, bot in calls:
+        if tool_calls and trigger != "casting":  # inventing characters is no action
             names.update(str(c["name"]) for c in json.loads(str(tool_calls)))
         refused |= {(bot, line) for line in _REFUSED.findall(str(prompt))}
         failed |= {(bot, line) for line in _FAILED.findall(str(prompt))}
@@ -48,7 +48,7 @@ def report(path: Path) -> list[str]:
         model = "model" if "model" in columns else "NULL"  # older logs do not say
         rows = db.execute(
             "SELECT round_id, trigger, status, latency_s, prompt_tokens, completion_tokens, at,"
-            f" tool_calls, user_prompt, bot, {model} FROM llm_calls ORDER BY at"
+            f" {model}, tool_calls, user_prompt, bot FROM llm_calls ORDER BY at"
         ).fetchall()
     rounds: dict[str, list[tuple[object, ...]]] = defaultdict(list)
     for round_id, *call in rows:
@@ -57,7 +57,7 @@ def report(path: Path) -> list[str]:
     for round_id, calls in rounds.items():
         minutes = max((float(str(calls[-1][5])) - float(str(calls[0][5]))) / 60, 1 / 60)
         tokens = [sum(int(str(c[n] or 0)) for c in calls) for n in (3, 4)]
-        used = sorted({str(c[9]) for c in calls if c[9]})
+        used = sorted({str(c[6]) for c in calls if c[6]})
         models = f" ({', '.join(used)})" if used else ""
         lines += [
             f"Round {round_id}{models}: {len(calls)} calls in {minutes:.1f} min, "

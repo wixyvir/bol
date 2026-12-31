@@ -578,7 +578,7 @@ class Room:
         filled = self.rng.sample(others, max(len(others) - 1, 0))
         for spot in [*behind_locks, *filled]:
             fits = [o for o in objects.values() if spot.inside not in locked or not o.tool]
-            if fits:
+            if fits:  # always behind a lock, as the scene is checked; others may run out
                 del objects[fits[0].id]
                 dealt[fits[0].id] = WorldObject(fits[0].id, spot.position, inside=spot.inside)
         spots = self.rng.sample(scene.open_spots, len(objects))
@@ -746,8 +746,10 @@ class Room:
         obj.held_by = None
 
     def _take(self, player: Player, obj: WorldObject) -> InteractionOutcome:
-        if obj.held_by is not None:
+        if obj.held_by is not None and self._can_see_object(player, obj):
             return "already_held"  # ask the holder: only they can hand it over
+        if obj.held_by is not None:
+            return "out_of_range"  # by whom is only for those who see it
         if not self._in_reach(player, obj.position) or self._is_shut_away(obj):
             return "out_of_range"  # and nothing about what is in there
         self.drop(player.id)  # one object at a time: swap
@@ -987,10 +989,10 @@ class Room:
         )
 
     def _is_outdated(self, player: Player, seen: ObjectState) -> bool:
-        """Whether the player now sees that an object is not where they saw it last."""
+        """Whether the player can no longer say where an object is: it is not where they saw it
+        last, or they lost sight of whoever carried it, who may have put it down since."""
         if seen.held_by is not None:
-            holder = self.players.get(seen.held_by)
-            return holder is None or self._can_see(player, holder.position)
+            return True
         if seen.inside is not None and not self.fixtures[seen.inside].is_open:
             return True
         return self._can_see(player, seen.position)

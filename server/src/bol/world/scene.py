@@ -181,9 +181,9 @@ class SceneManifest(_Model):
         for s in self.spawns:
             if not self.grid.is_walkable(s.position[0], s.position[2]):
                 raise ValueError(f"spawn {s.id} is not on a walkable cell")
-        if self.spots and len(self.open_spots) < len(self.objects):
-            raise ValueError("there are fewer spots than objects")
         self._check_fixtures()
+        if self.spots:
+            self._check_spots()
         return self
 
     def _check_fixtures(self) -> None:
@@ -199,6 +199,16 @@ class SceneManifest(_Model):
         containers = sorted(f.id for f in self.fixtures if f.kind == "container")
         if sorted(s.inside for s in self.spots if s.inside) != containers:
             raise ValueError("every container needs exactly one spot inside")
+
+    def _check_spots(self) -> None:
+        """Whether every deal works out: one object behind each lock, which is never a tool, one
+        in all but one of the other containers, and room for the rest."""
+        locks = sum(f.lockable for f in self.fixtures)
+        if sum(not o.tool for o in self.objects) < locks:
+            raise ValueError("there are fewer objects that are no tools than locks")
+        others = sum(f.kind == "container" for f in self.fixtures) - locks
+        if len(self.open_spots) < len(self.objects) - locks - max(others - 1, 0):
+            raise ValueError("there are fewer spots than objects")
 
     @property
     def open_spots(self) -> list[SpotEntity]:

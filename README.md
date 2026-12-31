@@ -215,7 +215,8 @@ The second one refuses a scene where something cannot be reached on foot. Then t
   about 100 ms in the past and interpolate between snapshots for smooth motion.
 - Doors, containers and objects go in a `world` message of their own, sent when you join and
   whenever it changes. Each player gets only the objects they can see within 30 m or have seen,
-  where they last saw them, and never what is in a closed container: a modified client knows no
+  where they last saw them, never what is in a closed container, and what somebody carries only
+  while they see them: a modified client knows no
   more than its player.
 - Closed doors block the way and the view. The strongbox takes the key, or the axe and five
   seconds. A container holds one object, so putting one in takes the other out.

@@ -1,6 +1,9 @@
 """Bots and the things of the place: doors, containers, locks, and hiding something."""
 
 import random
+from unittest.mock import Mock
+
+import pytest
 
 from bol.bots.body import Hide
 from bol.bots.bot import Urgency
@@ -66,6 +69,15 @@ async def test_a_closed_door_on_the_way_is_opened_in_passing() -> None:
     crossed.append(s.room.fixtures["fix_door"].is_open)
     assert crossed == [True]
     assert s.bot.position[2] > 6 and "you reached the cupboard" in said.lower()
+
+
+async def test_a_bot_stops_at_a_door_that_does_not_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = home()
+    await s.settle()
+    monkeypatch.setattr(s.room, "interact", Mock(return_value="out_of_range"))
+    answer = await s.order(call("move_to", target_id="fix_cupboard"))
+    assert "Your plan failed" in answer
+    assert s.bot.position[2] < 5, "still in its own room"
 
 
 async def test_nobody_ever_walks_through_a_closed_door() -> None:

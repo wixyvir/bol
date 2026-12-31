@@ -67,6 +67,8 @@ export class Game {
   /** What your goal is, until you have found it. */
   private wanted: Wanted | undefined;
   private disposed = false;
+  /** The server speaks another version of the protocol: nothing it says can be trusted. */
+  private outdated = false;
 
   private selfId = "";
   private self: Avatar | undefined;
@@ -121,11 +123,13 @@ export class Game {
   }
 
   async start(name: string): Promise<void> {
-    const [manifest] = await Promise.all([
+    const [loaded] = await Promise.all([
       fetchJson<SceneManifest>(`/scene.json?language=${this.language}`),
       this.world.loadScene("/scene.glb"),
     ]);
     if (this.disposed) return; // the player navigated away while the scene was loading
+    // An older server's scene has none; the page must live until it can say so.
+    const manifest = { ...loaded, fixtures: loaded.fixtures ?? [] };
     this.grid = new WalkGrid(manifest.grid);
     if (manifest.sight) {
       this.sight = new WalkGrid(manifest.sight);
@@ -156,6 +160,7 @@ export class Game {
   // ---------------------------------------------------------------- network
 
   private onMessage(msg: ServerMessage): void {
+    if (this.outdated) return; // the socket closes, but what was on its way still comes in
     switch (msg.type) {
       case "welcome":
         this.onWelcome(msg);
@@ -225,6 +230,7 @@ export class Game {
 
   private onWelcome(msg: WelcomeMsg): void {
     if (msg.protocol_version !== PROTOCOL_VERSION) {
+      this.outdated = true;
       this.conn?.close();
       this.hud.showFatal("This page and the server are not the same version. Reload, or restart the server.");
       return;

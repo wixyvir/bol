@@ -10,7 +10,8 @@ from bol.game.goals import Goal
 from bol.game.room import GameRules, MovementRules, Player, Room
 from bol.net.protocol import CorrectionMsg, InteractionMsg, WorldMsg
 from bol.world.fixtures import FORCE_S
-from bol.world.scene import SceneManifest, load_manifest
+from bol.world.navigation import Navigator
+from bol.world.scene import ObjectEntity, SceneEntity, SceneManifest, WalkGrid, load_manifest
 
 from .conftest import FakeClock, FakeOutbox, cabin_scene
 
@@ -120,6 +121,10 @@ def test_nothing_is_done_through_a_wall() -> None:
     assert c.do("take", "obj_lamp") == "out_of_range"
     c.put(c.ben, 8.5, 6.5)
     assert c.do("find", c.ben.id) == "out_of_range"
+    c.hold(c.ana, "obj_mug")
+    assert c.do("give", c.ben.id) == "out_of_range"
+    c.put(c.ben, 8.5, 3.5)
+    assert c.do("give", c.ben.id) == "gave"
 
 
 def test_the_strongbox_takes_a_key() -> None:
@@ -256,9 +261,38 @@ def test_players_only_know_of_what_they_see_or_have_seen() -> None:
     assert c.world()["obj_mug"] == (c.ben.id, None)
     c.put(c.ben, 1.5, 7.5)
     c.room.drop(c.ben.id)
-    assert c.world()["obj_mug"] == (c.ben.id, None), "nobody saw it put down"
+    assert "obj_mug" not in c.world(), "whoever is out of sight may have put it down"
     c.put(c.ben, 1.5, 3.5)
     assert "obj_mug" not in c.world(), "Ben does not have it anymore"
+
+
+def test_trying_to_take_something_does_not_tell_that_it_is_carried() -> None:
+    c = Cabin()
+    c.put(c.ana, 1.5, 3.5)
+    c.put(c.ben, 1.5, 7.5)
+    c.hold(c.ben, "obj_mug")
+    assert c.do("take", "obj_mug") == "out_of_range", "the same as for what lies out of sight"
+    c.put(c.ben, 1.5, 2.5)
+    assert c.do("take", "obj_mug") == "already_held"
+
+
+@pytest.mark.parametrize(("away", "told"), [(29, True), (30, True), (31, False)])
+def test_players_are_told_of_objects_up_to_30_m_away(away: float, told: bool) -> None:
+    field = WalkGrid(origin=(0, 0), cell_size=1, width=40, height=1, rows=["#" * 40])
+    c = Cabin(
+        SceneManifest(
+            name="field",
+            grid=field,
+            sight=field,
+            spawns=[SceneEntity(id="spawn", position=(1.5, 0, 0.5))],
+            objects=[ObjectEntity(id="obj_mug", position=(1.5 + away, 0, 0.5))],
+        )
+    )
+    c.put(c.ana, 1.5, 0.5)
+    assert ("obj_mug" in c.world()) == told
+    c.put(c.ben, 1.5 + away, 0.5)
+    c.hold(c.ben, "obj_mug")
+    assert ("obj_mug" in c.world()) == told, "nor of what is carried there"
 
 
 def test_what_is_gone_from_where_it_was_seen_disappears() -> None:
@@ -323,6 +357,45 @@ def test_every_round_starts_fair() -> None:
     assert len(in_strongbox) == 8, "everything else is there sometimes"
 
 
+def test_every_goal_of_every_round_can_be_completed() -> None:
+    """Somebody walks to everything there is, by a way that exists, and finds it."""
+    scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
+    c = Cabin(scene)
+    c.room.start_round(c.ana.id)
+    navigator, start = Navigator(scene), scene.spawns[0].position
+    standing: dict[tuple[float, float, float], tuple[float, float]] = {}
+
+    def walk_to(goal: tuple[float, float, float], within: float = 1.4) -> None:
+        if goal not in standing:
+            path = navigator.find_path((start[0], start[2]), (goal[0], goal[2]), within)
+            assert path, f"no way to {goal}"
+            standing[goal] = path[-1]
+        c.put(c.ana, *standing[goal])
+
+    def find(kind: Any, target: str, action: str) -> None:
+        c.room.round.finishers.clear()
+        c.room.round.set_goal(c.ana.id, "Ana", Goal(kind, target, target))
+        assert c.do(action, target) == "goal_completed", target
+
+    for _ in range(1000):
+        c.room._reset_world()  # pyright: ignore[reportPrivateUsage]
+        # The tools first: one of them opens the strongbox.
+        for obj in sorted(c.room.objects.values(), key=lambda o: o.id != "obj_key"):
+            if obj.inside:
+                box = c.room.fixtures[obj.inside]
+                walk_to(box.entity.position)
+                if box.status == "locked":
+                    c.hold(c.ana, "obj_key")  # found before, in this very loop
+                    assert c.do("use", box.id) == "unlocked"
+                assert c.do("open", box.id) in ("opened", "already_open")
+            walk_to(obj.position)
+            find("object", obj.id, "take")
+            obj.held_by = None
+    for place in scene.places:
+        walk_to(place.position, max(place.radius - 0.5, 1.4))
+        find("place", place.id, "find")
+
+
 def test_a_round_puts_everything_back() -> None:
     c = Cabin()
     c.put(c.ana, 8.5, 7.5)
@@ -353,3 +426,24 @@ def test_a_scene_with_broken_fixtures_is_refused() -> None:
         check(fixtures=[*fixtures[:3], fixtures[3] | {"key": "obj_mug"}])
     with pytest.raises(ValueError, match="exactly one spot"):
         check(spots=[s.model_dump() for s in scene.open_spots])
+
+
+def test_a_scene_has_room_for_every_deal() -> None:
+    """Six objects: one goes in the strongbox, one in the cupboard or the chest, four elsewhere."""
+    scene = cabin_scene()
+    inside = [s for s in scene.spots if s.inside]
+
+    def deal(**update: Any) -> None:
+        checked = SceneManifest.model_validate(scene.model_copy(update=update).model_dump())
+        for seed in range(20):
+            room = Cabin(checked, seed).room
+            assert len(room.objects) == len(checked.objects)
+            assert room.content_of("fix_strongbox") is not None
+
+    deal(spots=[*scene.open_spots[:4], *inside])
+    with pytest.raises(ValueError, match="fewer spots"):
+        deal(spots=[*scene.open_spots[:3], *inside])
+    tools = [o for o in scene.objects if o.tool]
+    deal(objects=[*tools, scene.objects[2]])
+    with pytest.raises(ValueError, match="no tools"):
+        deal(objects=tools)
