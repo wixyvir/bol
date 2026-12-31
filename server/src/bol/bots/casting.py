@@ -214,20 +214,31 @@ async def invent_cast(
 def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> list[Personality]:
     """Tell both ends of every tie about it. One to someone who did not make it into the cast is
     forgotten. When two characters are tied to each other over the same matter, each already has
-    their side of it, and is not told twice."""
+    their side of it, and is not told twice.
+
+    The model often hands a character the other side of the tie somebody has to them, instead of
+    the other side of their own: that one is for them to hear."""
     ties: list[list[str]] = [[] for _ in everyone]
     told: list[list[str]] = [[] for _ in everyone]
+
+    def tell(n: int, about: Personality, side: str) -> None:
+        own = everyone[n].tie
+        known = side in told[n] or (mentions(own, about.name) and _same_matter(side, own))
+        if not known and len(told[n]) < MAX_TIES_TOLD:
+            told[n].append(side)
+
     for n, p in enumerate(everyone):
-        other = next(
-            (m for m, o in enumerate(everyone) if m != n and mentions(p.tie, o.name)), None
-        )
-        if other is None:
-            continue
-        ties[n].append(p.tie)
         side = other_sides.get(n, "")
-        known = _same_matter(side, everyone[other].tie)
-        if mentions(side, p.name) and not known and len(told[other]) < MAX_TIES_TOLD:
-            told[other].append(side)
+        others = [(m, o) for m, o in enumerate(everyone) if m != n]
+        other = next((m for m, o in others if mentions(p.tie, o.name)), None)
+        if other is not None:
+            ties[n].append(p.tie)
+            if mentions(side, p.name):
+                tell(other, p, side)
+        if not mentions(side, p.name):
+            tied = (o for _, o in others if mentions(side, o.name) and mentions(o.tie, p.name))
+            if (source := next(tied, None)) is not None:
+                tell(n, source, side)
     return [
         p.model_copy(update={"tie": " ".join(own + heard)})
         for p, own, heard in zip(everyone, ties, told, strict=True)

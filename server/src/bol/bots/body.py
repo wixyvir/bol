@@ -480,14 +480,17 @@ class Body:
             opened = self._open(container_id)
             if opened is None or not opened.ok:
                 return opened
+        what = self._senses.name_of(held.id)
+        if arrived and (content := self._senses.look_inside(container_id)) is not None:
+            # The game would swap them. Bots who only want free hands then go on forever.
+            inside = self._senses.name_of(content)
+            text = f"{where} is full, with {inside} inside: you still carry {what}"
+            return PlanEnded(text, False)
         if not arrived or self._room.interact(me, container_id, "put_in") != "put_in":
             return self._no_way_to(container_id)
         self._senses.look_inside(container_id)
         self._senses.hid(held.id)
-        text = f"you put {self._senses.name_of(held.id)} in {where}, which is open now"
-        if (taken := self._room.held_object(me)) is not None:
-            text += f", and took {self._senses.name_of(taken.id)} out"
-        return PlanEnded(text, True)
+        return PlanEnded(f"you put {what} in {where}, which is open now", True)
 
     def _use(self, target_id: str, dt: float) -> PlanEnded | None:
         what = self._senses.name_of(target_id)

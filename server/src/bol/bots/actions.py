@@ -90,7 +90,8 @@ class Close(Action):
 
 
 class PutIn(Action):
-    """Walk to a container and put the object you carry inside. It stays open until you close it."""
+    """Walk to an empty container and put the object you carry inside. It holds one object, and
+    stays open until you close it."""
 
     container_id: str
 

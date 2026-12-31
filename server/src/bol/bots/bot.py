@@ -31,7 +31,7 @@ from bol.bots.counter_goals import CounterGoal
 from bol.bots.floor import ANSWER_WAIT_S, Floor
 from bol.bots.memory import Memory
 from bol.bots.personality import Personality, mentions
-from bol.bots.prompts import lost_thread, summary_prompt, system_prompt
+from bol.bots.prompts import lost_thread, ordinary_words, summary_prompt, system_prompt
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
 from bol.game.text import speakable
@@ -507,12 +507,12 @@ class Bot:
         return [text]
 
     def _worn_words(self) -> list[str]:
-        """Words that come back in most of its lines, other than names: a character who sells jam
-        must not offer some in every sentence."""
+        """Words that come back in most of its lines, other than names and ordinary ones: a
+        character who sells jam must not offer some in every sentence."""
         senses = self._senses
         named = [*senses.players, *senses.objects, *senses.places, *senses.fixtures]
         names = " ".join([*map(senses.name_of, named), self.player.name])
-        known = set(_words(names))
+        known = ordinary_words().union(_words(names))
         often = Counter(w for line in self._own_lines for w in set(_words(line)) - known)
         least = max(WORN_LINES, len(self._own_lines) / 2)
         return sorted(w for w, count in often.items() if count >= least)
