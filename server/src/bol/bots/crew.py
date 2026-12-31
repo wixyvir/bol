@@ -116,6 +116,7 @@ class BotCrew:
                 service.casting_timeout_s,
                 {"round": self._round_id},
                 players,
+                [o.description or o.id for o in room.scene.objects],
             )
         except Exception:  # the round must start all the same
             log.exception("room %s: casting failed", room.id)

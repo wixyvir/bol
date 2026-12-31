@@ -10,7 +10,7 @@ $source
 What players see around them. The story always comes first: where the two do not fit, the stage is
 only scenery, and the story says what this place is.
 $scene
-
+$things
 # The mood
 It sets the tone in which the story is told. It is not the subject.
 $mood
@@ -24,7 +24,8 @@ in plain words, and says what the main things on the stage are there. In a harbo
 be the old customs well, where the crews still draw their water.
 
 Then, story: 3 to 5 sentences, as what everybody here knows:
-- the event, named outright in the first sentence, and what may happen today because of it;
+- the event, named outright in the first sentence, and what may happen today because of it.
+  People here can only talk, go places and carry things: it takes no more than that;
 - what is at stake for the people who live here;
 - the question that divides them, with at least two sides.
 Do not solve it, name no characters, do not say where any object or person is now, and
@@ -50,12 +51,15 @@ $earlier_stories
 - backstory: one or two short sentences, in the third person, on what the story did to them.
 - tie: one sentence, speaking to this character as "you", on what is between them and one other
   character of this cast, by name: a debt, a quarrel, a love, a suspicion. Something they would
-  bring up when they meet. Spread the ties: name nobody more than twice.
+  bring up when they meet. Spread the ties: name nobody more than twice. With three characters
+  or more, no pairs: if the tie of Al is with Bo, the tie of Bo is with somebody else.
 - tie_other_side: the same matter, told to that other character, now "you". If the tie of Al is
   "You owe Bo a boat, and you hope he forgot", its other side is "Al owes you a boat and avoids
   you". The two must agree on the facts, not on who is right.
 - traits: 3 to 5 short ones that change how they act.
-- speaking_style: one sentence precise enough to recognise them without their name.
+- speaking_style: one sentence precise enough to recognise them without their name, on rhythm,
+  vocabulary and manners: long or clipped sentences, plain or learned words, blunt or polite. No
+  favourite topic, no set phrase and no nickname for people: it would come back in every line.
 - voice: female or male, whichever fits the name and the character, for players who listen to them.
 - Somebody named in a secret aim is a visitor, not one of your characters: give nobody that name.
 - motive: one sentence, in the second person, on why their secret aim matters to them. Do not

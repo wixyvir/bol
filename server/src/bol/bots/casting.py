@@ -161,12 +161,20 @@ async def invent_cast(
     timeout_s: float = 120.0,
     tags: Mapping[str, str] | None = None,
     players: Collection[str] = (),
+    things: Collection[str] = (),
 ) -> Cast:
-    """A character for each secret. ``avoid`` lists earlier characters, as "name, role", and
-    ``players`` the names of the humans, which no character may take."""
+    """A character for each secret. ``avoid`` lists earlier characters, as "name, role",
+    ``players`` the names of the humans, which no character may take, and ``things`` the objects
+    the story can be about."""
     request = LLMRequest(
         system=casting_prompt(
-            scene, theme, settings.tones, rng.sample(sparks(), INSPIRATIONS), avoid, earlier_stories
+            scene,
+            theme,
+            settings.tones,
+            rng.sample(sparks(), INSPIRATIONS),
+            avoid,
+            earlier_stories,
+            things,
         ),
         user=_brief(secrets, settings.characters, rng),
         tools=(TOOL,),
@@ -201,7 +209,8 @@ async def invent_cast(
 
 def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> list[Personality]:
     """Tell both ends of every tie about it. One to someone who did not make it into the cast is
-    forgotten."""
+    forgotten. Two characters tied to each other already have a side each, mostly of the same
+    matter: they are not told twice."""
     ties: list[list[str]] = [[] for _ in everyone]
     told: list[list[str]] = [[] for _ in everyone]
     for n, p in enumerate(everyone):
@@ -212,7 +221,8 @@ def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> li
             continue
         ties[n].append(p.tie)
         side = other_sides.get(n, "")
-        if mentions(side, p.name) and len(told[other]) < MAX_TIES_TOLD:
+        mutual = mentions(everyone[other].tie, p.name)
+        if mentions(side, p.name) and not mutual and len(told[other]) < MAX_TIES_TOLD:
             told[other].append(side)
     return [
         p.model_copy(update={"tie": " ".join(own + heard)})
