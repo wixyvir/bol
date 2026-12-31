@@ -58,9 +58,10 @@ test("a name tag cannot be read through a wall", async ({ browser, request }) =>
   await expect(tag).toBeHidden();
   await ben.walkTo([-16.2, -9.5], 0.5);
   await expect(tag).toBeVisible();
-  await ben.walkToFixture("fix_cabin_door");
+  await ben.walkToFixture("fix_cabin_door", 1.8); // a step further he may stand in the doorway
   await expect(ben.page.locator(".prompt")).toContainText("E: close the cabin door");
   await ben.page.keyboard.press("KeyE");
+  await expect.poll(() => ben.status("fix_cabin_door")).toBe("closed");
   await expect(tag).toBeHidden();
 });
 

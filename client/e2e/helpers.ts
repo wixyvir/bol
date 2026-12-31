@@ -172,8 +172,8 @@ export class Player {
   }
 
   /** Walk up to a door or container. */
-  async walkToFixture(id: string): Promise<void> {
-    await this.walkTo(this.fixtureAt(id), 1.4);
+  async walkToFixture(id: string, range = 1.4): Promise<void> {
+    await this.walkTo(this.fixtureAt(id), range);
   }
 
   private fixtureAt(id: string): Point {
