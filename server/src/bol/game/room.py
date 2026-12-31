@@ -28,8 +28,10 @@ from bol.net.protocol import (
     EntityState,
     ErrorCode,
     ErrorMsg,
+    FixtureState,
     GoalInfo,
     GoalMsg,
+    InteractAction,
     InteractionMsg,
     InteractionOutcome,
     ObjectState,
@@ -44,6 +46,7 @@ from bol.net.protocol import (
     WelcomeMsg,
     WorldMsg,
 )
+from bol.world.fixtures import FORCE_S, Fixture, closed_doors, fixtures_at_start
 from bol.world.scene import SceneManifest
 
 log = logging.getLogger(__name__)
@@ -54,6 +57,11 @@ SPAWN_CLEARANCE_M = 0.75
 REACH_SLACK_M = 0.5
 """Extra reach the server grants: clients see others ~100 ms late, so their "in range" lags."""
 DROP_DISTANCE_M = 0.6
+PLAYER_SIGHT_M = 30.0
+"""How far players are told about objects. Further than bots see, so that nothing pops up on
+screen, but not across the map: a modified client must not know where everything is."""
+LOOK_EVERY_TICKS = 4
+"""How often what players can see is worked out while nothing but them moves."""
 TYPING_TTL_S = 6.0
 """Clients repeat ``typing`` every 3 s, so one lost connection never keeps bots waiting."""
 CHAT_BURST = 5
@@ -147,6 +155,13 @@ class WorldObject:
     id: str
     position: tuple[float, float, float]
     held_by: str | None = None
+    inside: str | None = None
+    """The container it lies in."""
+
+    def state(self) -> ObjectState:
+        return ObjectState(
+            id=self.id, position=self.position, held_by=self.held_by, inside=self.inside
+        )
 
 
 @dataclass(frozen=True)
@@ -203,8 +218,21 @@ class Room:
     empty_since: float | None = None
     round: Round = field(init=False)
     objects: dict[str, WorldObject] = field(init=False)
-    _told: list[ObjectState] = field(default_factory=list[ObjectState], init=False)
-    """The objects as everyone was last told."""
+    fixtures: dict[str, Fixture] = field(init=False)
+    _state: tuple[list[ObjectState], list[FixtureState]] = field(
+        default_factory=lambda: ([], []), init=False
+    )
+    """Everything as it was on the last tick."""
+    _known: dict[str, dict[str, ObjectState]] = field(
+        default_factory=dict[str, dict[str, ObjectState]], init=False
+    )
+    """By human: the objects they have seen, as they last saw them."""
+    _told: dict[str, WorldMsg] = field(default_factory=dict[str, WorldMsg], init=False)
+    """By human: what they were last sent."""
+    _forcing: dict[str, tuple[str, float]] = field(
+        default_factory=dict[str, tuple[str, float]], init=False
+    )
+    """By player: the lock they are breaking, and when it gives way."""
     _seats: dict[str, str] = field(default_factory=dict[str, str], init=False)
     """Player id by resume token, for everyone present or with a goal to come back to."""
     _joins: int = field(default=0, init=False)
@@ -215,7 +243,7 @@ class Room:
         self.round = Round(
             self.game.round_duration_s, self.game.podium_size, self.game.rejoin_grace_s
         )
-        self.objects = self._objects_at_start()
+        self._reset_world()
 
     @property
     def state(self) -> RoundState:
@@ -269,7 +297,7 @@ class Room:
         elif self.state is RoundState.GENERATING:
             self.round.come_back(player.id, player.name)  # goals are handed out at the start
         outbox.send(self._round_msg())
-        outbox.send(WorldMsg(objects=self._object_states()))
+        self._show_world(player, again=True)
         # %r escapes control characters, so user input can never forge log lines.
         log.info("room %s: %r joined as %s (%d players)", self.id, name, player.id, len(self))
         return player
@@ -285,7 +313,7 @@ class Room:
         if self.round.playing:
             self._send_goal(player, "assigned")
         outbox.send(self._round_msg())
-        outbox.send(WorldMsg(objects=self._object_states()))
+        self._show_world(player, again=True)
         log.info("room %s: %s reconnected", self.id, player.id)
         return player
 
@@ -313,9 +341,11 @@ class Room:
             return
         self.drop(player_id)  # what they carried stays in the world
         del self.players[player_id]
+        self._told.pop(player_id, None)
         self.round.go_away(player_id, self.clock())
         if player_id not in self.round.goals:
             del self._seats[player.resume_token]  # nothing to come back to
+            self._known.pop(player_id, None)
         if self.host_id == player_id:
             self.host_id = next((p.id for p in self.humans), None)
             if self.host_id is not None:
@@ -402,7 +432,7 @@ class Room:
         reason: Literal["too_fast", "not_walkable"] | None = None
         if distance > player.budget:
             reason = "too_fast"
-        elif not self.scene.grid.segment_walkable(x0, z0, x1, z1):
+        elif not self.can_walk(x0, z0, x1, z1):
             reason = "not_walkable"
 
         if reason is not None:
@@ -418,6 +448,28 @@ class Room:
         player.rotation = rotation
         player.budget -= distance
         return True
+
+    def can_walk(self, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """Whether nothing is in the way of a straight step, closed doors included."""
+        return (
+            self.scene.grid.segment_walkable(x0, z0, x1, z1)
+            and self.door_between(x0, z0, x1, z1) is None
+        )
+
+    def door_between(self, x0: float, z0: float, x1: float, z1: float) -> Fixture | None:
+        """A closed door that a straight line goes through."""
+        return next(
+            (
+                door
+                for door in closed_doors(self.fixtures.values())
+                if self.scene.crosses(door.id, x0, z0, x1, z1)
+            ),
+            None,
+        )
+
+    def sees(self, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """Whether neither a wall nor a closed door is in between, however far apart."""
+        return self.scene.sees(x0, z0, x1, z1) and self.door_between(x0, z0, x1, z1) is None
 
     # ------------------------------------------------------------------ settings
 
@@ -491,7 +543,7 @@ class Room:
         for player_id, goal in self.round.goals.items():
             if goal.kind == "player" and goal.target_id in names:
                 self.round.goals[player_id] = replace(goal, description=names[goal.target_id])
-        self.objects = self._objects_at_start()
+        self._reset_world()
         for p in self.humans:
             if p.id not in self.round.goals:  # joined while the characters were invented
                 self._deal_goal(p)
@@ -506,13 +558,33 @@ class Room:
         self._replace_lost_goals()  # a target may have left while the characters were invented
         log.info("room %s: round started with %d players", self.id, len(self))
 
+    def _reset_world(self) -> None:
+        self.fixtures = fixtures_at_start(self.scene)
+        self.objects = self._objects_at_start()
+        self._forcing = {}
+        self._known = {}
+
     def _objects_at_start(self) -> dict[str, WorldObject]:
-        """Dealt to random spots, if the scene has any, so that nobody knows them by heart."""
-        objects = self.scene.objects
-        spots = self.rng.sample(self.scene.spots, len(objects)) if self.scene.spots else objects
-        return {
-            o.id: WorldObject(o.id, spot.position) for o, spot in zip(objects, spots, strict=True)
-        }
+        """Dealt to random spots, if the scene has any, so that nobody knows them by heart. One
+        lies behind every lock, never a tool. Of the other containers, one stays empty."""
+        scene = self.scene
+        if not scene.spots:
+            return {o.id: WorldObject(o.id, o.position) for o in scene.objects}
+        objects = {o.id: o for o in self.rng.sample(scene.objects, len(scene.objects))}
+        dealt: dict[str, WorldObject] = {}
+        locked = {f.id for f in scene.fixtures if f.lockable}
+        behind_locks = [s for s in scene.spots if s.inside in locked]
+        others = [s for s in scene.spots if s.inside is not None and s.inside not in locked]
+        filled = self.rng.sample(others, max(len(others) - 1, 0))
+        for spot in [*behind_locks, *filled]:
+            fits = [o for o in objects.values() if spot.inside not in locked or not o.tool]
+            if fits:
+                del objects[fits[0].id]
+                dealt[fits[0].id] = WorldObject(fits[0].id, spot.position, inside=spot.inside)
+        spots = self.rng.sample(scene.open_spots, len(objects))
+        for object_id, spot in zip(objects, spots, strict=True):
+            dealt[object_id] = WorldObject(object_id, spot.position)
+        return {o.id: dealt[o.id] for o in scene.objects}
 
     def _respawn(self, player: Player, position: tuple[float, float, float]) -> None:
         player.position, player.rotation = position, 0.0
@@ -620,21 +692,29 @@ class Room:
 
     # ------------------------------------------------------------------ interactions
 
-    def interact(self, player_id: str, target_id: str) -> InteractionOutcome:
-        """The one interact action: pick up, hand over, or complete the goal."""
+    def interact(
+        self, player_id: str, target_id: str, action: InteractAction
+    ) -> InteractionOutcome:
+        """Everything a player does with something in reach. The player is told how it went."""
         self._check_round_end()  # a goal must not complete between the deadline and the tick
         player = self.players[player_id]
         object_id: str | None = None
         outcome: InteractionOutcome
         if self._only_watches(player_id):
             outcome = "only_watching"
-        elif target_id in self.objects:
+        elif action == "take" and target_id in self.objects:
             outcome = self._take(player, self.objects[target_id])
             object_id = target_id if outcome in ("picked_up", "goal_completed") else None
-        elif target_id in self.players and target_id != player_id:
-            outcome, object_id = self._interact_player(player, self.players[target_id])
-        else:
+        elif action in ("give", "find") and target_id in self.players and target_id != player_id:
+            outcome, object_id = self._interact_player(
+                player, self.players[target_id], give=action == "give"
+            )
+        elif action == "find":
             outcome = self._interact_place(player, target_id)
+        elif action in ("open", "close", "put_in", "use") and target_id in self.fixtures:
+            outcome, object_id = self._interact_fixture(player, self.fixtures[target_id], action)
+        else:
+            outcome = "unknown_target"
         player.outbox.send(
             InteractionMsg(target_id=target_id, outcome=outcome, object_id=object_id)
         )
@@ -660,7 +740,7 @@ class Room:
         x, _, z = player.position
         fx = x + math.sin(player.rotation) * DROP_DISTANCE_M
         fz = z + math.cos(player.rotation) * DROP_DISTANCE_M
-        if self.scene.grid.segment_walkable(x, z, fx, fz):
+        if self.can_walk(x, z, fx, fz):
             x, z = fx, fz
         obj.position = (x, player.position[1], z)
         obj.held_by = None
@@ -668,20 +748,20 @@ class Room:
     def _take(self, player: Player, obj: WorldObject) -> InteractionOutcome:
         if obj.held_by is not None:
             return "already_held"  # ask the holder: only they can hand it over
-        if _distance(player.position, obj.position) > self._reach:
-            return "out_of_range"
+        if not self._in_reach(player, obj.position) or self._is_shut_away(obj):
+            return "out_of_range"  # and nothing about what is in there
         self.drop(player.id)  # one object at a time: swap
-        obj.held_by = player.id
+        obj.held_by, obj.inside = player.id, None
         return "goal_completed" if self._try_finish(player, obj.id) else "picked_up"
 
     def _interact_player(
-        self, player: Player, other: Player
+        self, player: Player, other: Player, give: bool
     ) -> tuple[InteractionOutcome, str | None]:
-        if _distance(player.position, other.position) > self._reach:
+        if not self._in_reach(player, other.position):
             return "out_of_range", None
         if self._try_finish(player, other.id):
             return "goal_completed", None
-        obj = self.held_object(player.id)
+        obj = self.held_object(player.id) if give else None
         if obj is None:
             return "nothing", None
         if self._only_watches(other.id):
@@ -702,9 +782,94 @@ class Room:
             return "out_of_range"
         return "goal_completed" if self._try_finish(player, place.id) else "nothing"
 
-    @property
-    def _reach(self) -> float:
-        return self.game.interact_range + REACH_SLACK_M
+    def _interact_fixture(
+        self,
+        player: Player,
+        fixture: Fixture,
+        action: Literal["open", "close", "put_in", "use"],
+    ) -> tuple[InteractionOutcome, str | None]:
+        if not self._in_reach(player, fixture.entity.position, through=fixture.id):
+            return "out_of_range", None
+        held = self.held_object(player.id)
+        match action:
+            case "open":
+                return fixture.open(player.id), None
+            case "close":
+                return fixture.close(player.id, self._in_the_way(fixture)), None
+            case "put_in":
+                return self._put_in(player, fixture, held)
+            case "use":
+                outcome = fixture.use(held and held.id, player.id)
+                if outcome == "forcing" and player.id not in self._forcing:
+                    self._forcing[player.id] = fixture.id, self.clock() + FORCE_S
+                return outcome, None
+
+    def _put_in(
+        self, player: Player, container: Fixture, held: WorldObject | None
+    ) -> tuple[InteractionOutcome, str | None]:
+        """Put away what the player carries, in exchange for what is in there."""
+        spot = next((s for s in self.scene.spots if s.inside == container.id), None)
+        if spot is None:
+            return "cannot_use", None
+        if not container.is_open:
+            return "not_open", None
+        if held is None:
+            return "nothing", None
+        before = self.content_of(container.id)
+        held.position, held.held_by, held.inside = spot.position, None, container.id
+        if before is None:
+            return "put_in", held.id
+        before.held_by, before.inside = player.id, None
+        if self._try_finish(player, before.id):
+            return "goal_completed", before.id
+        return "put_in", held.id
+
+    def content_of(self, container_id: str) -> WorldObject | None:
+        return next((o for o in self.objects.values() if o.inside == container_id), None)
+
+    def _is_shut_away(self, obj: WorldObject) -> bool:
+        return obj.inside is not None and not self.fixtures[obj.inside].is_open
+
+    def _in_the_way(self, fixture: Fixture) -> bool:
+        cell_of, cells = self.scene.grid.cell_of, fixture.entity.cells
+        return any(cell_of(p.position[0], p.position[2]) in cells for p in self.players.values())
+
+    def is_forcing(self, player_id: str) -> bool:
+        return player_id in self._forcing
+
+    def _force_locks(self) -> None:
+        for player_id, (fixture_id, done_at) in list(self._forcing.items()):
+            player, fixture = self.players.get(player_id), self.fixtures[fixture_id]
+            if player is None or fixture.is_open:  # somebody was faster
+                del self._forcing[player_id]
+                continue
+            held = self.held_object(player_id)
+            if (
+                held is None
+                or held.id != fixture.entity.forced_by
+                or not self._in_reach(player, fixture.entity.position)
+            ):
+                outcome: InteractionOutcome = "interrupted"
+            elif self.clock() >= done_at:
+                fixture.force(player_id)
+                outcome = "forced"
+            else:
+                continue
+            del self._forcing[player_id]
+            player.outbox.send(
+                InteractionMsg(target_id=fixture_id, outcome=outcome, object_id=None)
+            )
+
+    def _in_reach(
+        self, player: Player, position: tuple[float, float, float], through: str | None = None
+    ) -> bool:
+        """Close enough and not on the other side of a wall or of a closed door, except the
+        door it is about."""
+        if _distance(player.position, position) > self.game.interact_range + REACH_SLACK_M:
+            return False
+        line = player.position[0], player.position[2], position[0], position[2]
+        door = self.door_between(*line)
+        return self.scene.sees(*line) and (door is None or door.id == through)
 
     # ------------------------------------------------------------------ proximity chat
 
@@ -774,10 +939,12 @@ class Room:
             return  # nobody is watching: bots pause too, which also saves model calls
         if self.bots is not None and self.round.playing:
             self.bots.step()
-        objects = self._object_states()
-        if objects != self._told:
-            self._told = objects
-            self._broadcast(WorldMsg(objects=objects))
+        self._force_locks()
+        state = [o.state() for o in self.objects.values()], self._fixture_states()
+        if state != self._state or self.tick % LOOK_EVERY_TICKS == 0:
+            self._state = state
+            for p in self.humans:
+                self._show_world(p)
         self._broadcast(
             SnapshotMsg(
                 tick=self.tick,
@@ -786,11 +953,53 @@ class Room:
             )
         )
 
-    def _object_states(self) -> list[ObjectState]:
-        return [
-            ObjectState(id=o.id, position=o.position, held_by=o.held_by)
-            for o in self.objects.values()
-        ]
+    # ------------------------------------------------------------------ what players know
+
+    def _fixture_states(self) -> list[FixtureState]:
+        return [FixtureState(id=f.id, status=f.status) for f in self.fixtures.values()]
+
+    def _show_world(self, player: Player, again: bool = False) -> None:
+        """Tell a human what they see, if that is new or ``again`` is asked for."""
+        known = self._known.setdefault(player.id, {})
+        for obj in self.objects.values():
+            old = known.get(obj.id)
+            if self._can_see_object(player, obj):
+                if old is None or (old.position, old.held_by, old.inside) != (
+                    obj.position,
+                    obj.held_by,
+                    obj.inside,
+                ):
+                    known[obj.id] = obj.state()
+            elif old is not None and self._is_outdated(player, old):
+                del known[obj.id]
+        msg = WorldMsg(
+            fixtures=self._fixture_states(),
+            objects=[known[object_id] for object_id in self.objects if object_id in known],
+        )
+        if again or msg != self._told.get(player.id):
+            self._told[player.id] = msg
+            player.outbox.send(msg)
+
+    def _can_see_object(self, player: Player, obj: WorldObject) -> bool:
+        holder = self.players.get(obj.held_by) if obj.held_by else None
+        return not self._is_shut_away(obj) and self._can_see(
+            player, holder.position if holder else obj.position
+        )
+
+    def _is_outdated(self, player: Player, seen: ObjectState) -> bool:
+        """Whether the player now sees that an object is not where they saw it last."""
+        if seen.held_by is not None:
+            holder = self.players.get(seen.held_by)
+            return holder is None or self._can_see(player, holder.position)
+        if seen.inside is not None and not self.fixtures[seen.inside].is_open:
+            return True
+        return self._can_see(player, seen.position)
+
+    def _can_see(self, player: Player, position: tuple[float, float, float]) -> bool:
+        x, _, z = player.position
+        return _distance(player.position, position) <= PLAYER_SIGHT_M and self.sees(
+            x, z, position[0], position[2]
+        )
 
     def start(self) -> None:
         if self._task is None:

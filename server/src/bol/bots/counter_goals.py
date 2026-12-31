@@ -1,11 +1,13 @@
 """Bots' secret goals, derived from the humans' goals.
 
 Pure Python, like the humans' goals. Bots are told what to protect, never that somebody is
-looking for it or who: this module is only given the goals, not their owners. Bots left over
-guard something nobody needs, so what a bot guards proves nothing.
+looking for it or who: this module is only given the goals, not their owners. Some guard
+something nobody needs, so what a bot guards proves nothing. The others have affairs of their own,
+or a round would be about nothing but hiding things.
 """
 
 import itertools
+import math
 import random
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -41,9 +43,10 @@ def _counter(goal: Goal) -> CounterGoal:
             return CounterGoal(
                 "hide_object",
                 goal.target_id,
-                f"You want {what} ({goal.target_id}) for yourself. Keep it hidden: carry it off "
-                "to where nobody looks, drop it there, and do not tell people where it is. Then "
-                "leave it alone: going back to check shows everyone the way.",
+                f"You want {what} ({goal.target_id}) for yourself. Keep it hidden: take it to "
+                "your quiet spot, or put it in a container and close that, which is safer than "
+                "the grass. Do not tell people where it is. Then leave it alone: going back to "
+                "check shows everyone the way.",
             )
         case "place":
             return CounterGoal(
@@ -107,8 +110,18 @@ def _matchmaker(bot_id: str) -> CounterGoal:
 
 
 _OWN_AFFAIRS = (_avoid_strangers, _gossip, _collector, _gather, _matchmaker)
-"""For bots with nothing to guard. A bot that players look for always gets the first one, so it
-must also turn up when nobody looks for that bot."""
+"""For bots with nothing to guard, about half of them. A bot that players look for always gets the
+first one, so it must also turn up when nobody looks for that bot."""
+
+
+def _decoys(kinds: list[list[Goal]], targets: Collection[str], rng: random.Random) -> list[Goal]:
+    """What nobody is looking for, one of each kind in turn: there are more objects than anything
+    else, and they would crowd out the rest."""
+    piles = [[g for g in kind if g.target_id not in targets] for kind in kinds]
+    for pile in piles:
+        rng.shuffle(pile)
+    rng.shuffle(piles)
+    return [g for turn in itertools.zip_longest(*piles) for g in turn if g is not None]
 
 
 def assign_counter_goals(
@@ -123,16 +136,16 @@ def assign_counter_goals(
     assigned = {b: _avoid_strangers(b) for b in bot_ids if b in targets}
     free = [b for b in bot_ids if b not in assigned]
     real = [g for g in goals if g.target_id not in assigned]
-    decoys = [
-        *(Goal("object", o.id, o.description or o.id) for o in scene.objects),
-        *(Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal),
-        *(Goal("player", i, n) for i, n in names.items() if i not in bot_ids),
+    kinds = [
+        [Goal("object", o.id, o.description or o.id) for o in scene.objects],
+        [Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal],
+        [Goal("player", i, n) for i, n in names.items() if i not in bot_ids],
     ]
-    decoys = [d for d in decoys if d.target_id not in targets]
     rng.shuffle(free)
     rng.shuffle(real)
-    rng.shuffle(decoys)
-    wanted = real + decoys
+    guards = max(math.ceil(len(free) / 2), len(real) + 1)  # at least one decoy, if it can be
+    wanted = real + _decoys(kinds, targets, rng)
+    wanted = wanted[:guards]
     for bot_id, goal in zip(free, wanted, strict=False):
         assigned[bot_id] = _counter(goal)
     affairs = rng.sample(_OWN_AFFAIRS, len(_OWN_AFFAIRS))

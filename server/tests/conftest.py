@@ -9,7 +9,15 @@ from bol.config import REPO_ROOT, LLMSettings, Settings, VoiceSettings
 from bol.game.room import MovementRules, Room
 from bol.main import create_app
 from bol.net.protocol import ServerMessage
-from bol.world.scene import PlaceEntity, SceneEntity, SceneManifest, WalkGrid
+from bol.world.scene import (
+    FixtureEntity,
+    ObjectEntity,
+    PlaceEntity,
+    SceneEntity,
+    SceneManifest,
+    SpotEntity,
+    WalkGrid,
+)
 
 
 class FakeOutbox:
@@ -58,8 +66,8 @@ def game_scene() -> SceneManifest:
     return tiny_scene().model_copy(
         update={
             "objects": [
-                SceneEntity(id="obj_key", position=(1.5, 0.0, 8.5), description="a key"),
-                SceneEntity(id="obj_lamp", position=(8.5, 0.0, 2.5), description="a lamp"),
+                ObjectEntity(id="obj_key", position=(1.5, 0.0, 8.5), description="a key"),
+                ObjectEntity(id="obj_lamp", position=(8.5, 0.0, 2.5), description="a lamp"),
             ],
             "places": [
                 PlaceEntity(
@@ -103,3 +111,53 @@ def settings(tmp_path: Path) -> Settings:
 def client(settings: Settings) -> Iterator[TestClient]:
     with TestClient(create_app(settings)) as c:
         yield c
+
+
+def cabin_scene() -> SceneManifest:
+    """Two rooms of 10 x 5 m, north and south of a wall with one door, and three containers."""
+    rows = ["#" * 10 for _ in range(11)]
+    rows[5] = "....#....."
+    grid = WalkGrid(origin=(0.0, 0.0), cell_size=1.0, width=10, height=11, rows=rows)
+    objects = {
+        "obj_key": "a key",
+        "obj_axe": "an axe",
+        "obj_owl": "an owl",
+        "obj_mug": "a mug",
+        "obj_book": "a book",
+        "obj_lamp": "a lamp",
+    }
+    containers = {"fix_cupboard": (1.5, 8.5), "fix_chest": (8.5, 1.5), "fix_strongbox": (8.5, 8.5)}
+    return SceneManifest(
+        name="cabin",
+        grid=grid,
+        sight=grid,
+        spawns=[SceneEntity(id=f"spawn_{n}", position=(1.5 + n, 0, 1.5)) for n in range(3)],
+        objects=[
+            ObjectEntity(
+                id=i, position=(0, 0, 0), description=d, tool=i in ("obj_key", "obj_axe")
+            )
+            for i, d in objects.items()
+        ],
+        spots=[
+            *(SpotEntity(id=f"spot_{n}", position=(n + 1.5, 0, 9.5)) for n in range(8)),
+            *(SpotEntity(id=f"spot_{i}", position=(x, 0.5, z), inside=i)
+              for i, (x, z) in containers.items()),
+        ],
+        fixtures=[
+            FixtureEntity(
+                id="fix_door", kind="door", position=(4.5, 0, 5.5), description="the door",
+                cells=[(4, 5)],
+            ),
+            *(
+                FixtureEntity(
+                    id=i,
+                    kind="container",
+                    position=(x, 0, z),
+                    description=f"the {i.removeprefix('fix_')}",
+                    key="obj_key" if i == "fix_strongbox" else None,
+                    forced_by="obj_axe" if i == "fix_strongbox" else None,
+                )
+                for i, (x, z) in containers.items()
+            ),
+        ],
+    )  # fmt: skip

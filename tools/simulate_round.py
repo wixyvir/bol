@@ -1,6 +1,6 @@
 """Play a 10 minute round in fast forward, bots driven by the stand-in model, and report load.
 
-One player stands around and says something every 20 seconds. The numbers show how often bots
+One player walks up to a bot and says something every 20 seconds. The numbers show how often bots
 ask the model and how long ticks take, not how well they play::
 
     uv run --project server python tools/simulate_round.py 3 10    # with 3, then with 10 bots
@@ -106,6 +106,10 @@ async def simulate(bots: int) -> None:
     ticks: list[float] = []
     while room.round.playing:
         if len(ticks) % (20 * TICK_HZ) == 0:
+            # Next to one of them: from the middle of the map, few would hear a thing.
+            player.position = rng.choice(
+                [p for p in room.players.values() if p.kind == "bot"]
+            ).position
             ana.asked_at = clock()
             room.say(player.id, "Hello, what do you know?")
         clock.now += 1 / TICK_HZ
@@ -114,13 +118,15 @@ async def simulate(bots: int) -> None:
         ticks.append(time.perf_counter() - started)
         for _ in range(8):  # let thoughts run
             await asyncio.sleep(0)
+    ticks.sort()
     calls = sum(llm.triggers.values())
     print(
         f"{bots} bots: {calls * 60 / ROUND_S:.0f} calls a minute {dict(llm.triggers)}, "
         f"{ana.heard * 60 / ROUND_S:.1f} lines heard a minute, answers after "
         f"{sum(ana.waits) / max(len(ana.waits), 1):.1f} s ({len(ana.waits)} of {ROUND_S // 20}), "
         f"tick {sum(ticks) / len(ticks) * 1000:.2f} ms on average, "
-        f"{max(ticks) * 1000:.0f} ms at worst"
+        f"{ticks[int(len(ticks) * 0.99)] * 1000:.1f} ms at the 99th percentile, "
+        f"{ticks[-1] * 1000:.0f} ms at worst"
     )
 
 

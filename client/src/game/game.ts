@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 import { Connection, type CloseInfo } from "../net/connection";
 import { resumeToken, saveResumeToken } from "../net/resume";
 import type {
+  FixtureState,
   GoalMsg,
   InteractionMsg,
   ObjectState,
@@ -18,7 +19,17 @@ import type { Language } from "../ui/texts";
 import { Voice } from "../voice/voice";
 import { Avatar } from "./avatar";
 import { type Action, Controls } from "./controls";
-import { nearestTarget, promptLines, type Target } from "./interaction";
+import {
+  capital,
+  lockHint,
+  nearestTarget,
+  type Offer,
+  offers,
+  promptLines,
+  type Target,
+  type Thing,
+  type Wanted,
+} from "./interaction";
 import { PoseBuffer, ServerClock } from "./interpolation";
 import { type SceneManifest, WalkGrid } from "./walkgrid";
 import { World } from "./world";
@@ -29,8 +40,10 @@ const WALK_SPEED = 4.5;
 const INTERP_DELAY_S = 0.1;
 /** Name tags fade out beyond this, so finding a player takes some looking around. */
 const NAME_TAG_RANGE = 15;
+/** Things in a container are drawn smaller, so that they fit in and the lid can close. */
+const INSIDE_SCALE = 0.62;
 /** Does not compile when the server's is another one. */
-const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 7;
+const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 8;
 
 interface Remote {
   info: PlayerInfo;
@@ -49,8 +62,10 @@ export class Game {
   private conn: Connection | undefined;
   private grid: WalkGrid | undefined;
   private sight: WalkGrid | undefined;
+  /** Sight as if every door stood open, to tell whether a door itself is in reach. */
+  private walls: WalkGrid | undefined;
   /** What your goal is, until you have found it. */
-  private wanted: Pick<Target, "kind" | "label"> | undefined;
+  private wanted: Wanted | undefined;
   private disposed = false;
 
   private selfId = "";
@@ -64,9 +79,12 @@ export class Game {
   private dirty = false;
   private interactRange = 0;
   private manifest: SceneManifest | undefined;
-  private readonly objectNames = new Map<string, string>();
+  /** Names of objects, doors and containers. */
+  private readonly names = new Map<string, string>();
+  private readonly statuses = new Map<string, FixtureState["status"]>();
   private objects: ObjectState[] = [];
-  private target: Target | undefined;
+  /** What the action keys do right now. */
+  private offers: Offer[] = [];
   private round: RoundMsg | undefined;
   /** Local time (ms) when the round timer runs out. */
   private roundEndsAt = 0;
@@ -109,9 +127,12 @@ export class Game {
     ]);
     if (this.disposed) return; // the player navigated away while the scene was loading
     this.grid = new WalkGrid(manifest.grid);
-    if (manifest.sight) this.sight = new WalkGrid(manifest.sight);
+    if (manifest.sight) {
+      this.sight = new WalkGrid(manifest.sight);
+      this.walls = new WalkGrid(manifest.sight);
+    }
     this.manifest = manifest;
-    for (const o of manifest.objects) this.objectNames.set(o.id, o.description || o.id);
+    for (const o of [...manifest.objects, ...manifest.fixtures]) this.names.set(o.id, o.description || o.id);
     this.conn = new Connection(this.roomId, name, resumeToken(this.roomId), {
       onMessage: (msg) => this.onMessage(msg),
       onClose: (info) => this.onClose(info),
@@ -155,6 +176,7 @@ export class Game {
         break;
       case "world":
         this.objects = msg.objects;
+        this.setFixtures(msg.fixtures);
         break;
       case "correction":
         // A correction for an older move is stale: a newer move is already in flight and the
@@ -261,7 +283,8 @@ export class Game {
   }
 
   private onInteraction(msg: InteractionMsg): void {
-    const object = (msg.object_id && this.objectNames.get(msg.object_id)) ?? "it";
+    const object = this.names.get(msg.object_id ?? "") ?? "it";
+    const thing = this.names.get(msg.target_id) ?? "it";
     const other = this.nameOf(msg.target_id) ?? "They";
     switch (msg.outcome) {
       case "gave":
@@ -283,6 +306,35 @@ export class Game {
       case "already_held": // someone was faster
         this.hud.toast("Out of reach.");
         break;
+      case "locked": {
+        const fixture = this.fixture(msg.target_id);
+        this.hud.toast(`${capital(thing)} is locked. ${fixture ? lockHint(fixture) : ""}`.trim());
+        break;
+      }
+      case "forcing":
+        this.hud.toast(`You start on ${thing}. Stay close, this takes a few seconds.`);
+        break;
+      case "interrupted":
+        this.hud.toast(`You stopped before ${thing} gave way.`);
+        break;
+      case "unlocked":
+        this.hud.toast(`You unlocked ${thing}.`);
+        break;
+      case "forced":
+        this.hud.toast(`You broke ${thing} open.`);
+        break;
+      case "doorway_blocked":
+        this.hud.toast("Somebody is standing in the doorway.");
+        break;
+      case "cannot_use":
+        this.hud.toast(`That is of no use on ${thing}.`);
+        break;
+      case "opened": // visible on screen, like the next ones
+      case "closed":
+      case "put_in":
+      case "already_open": // someone was faster, and it is as you wanted it
+      case "already_closed":
+      case "not_open":
       case "goal_completed": // shown by the goal message
       case "picked_up": // visible on screen
       case "unknown_target":
@@ -294,10 +346,33 @@ export class Game {
     return playerId === this.selfId ? this.selfInfo?.name : this.remotes.get(playerId)?.info.name;
   }
 
+  /** Do what a key offers; with ``only``, nothing else than that. */
+  private act(key: Offer["key"], only?: Offer["action"]): void {
+    const offer = this.offers.find((o) => o.key === key);
+    if (!offer || (only && offer.action !== only)) return;
+    this.conn?.send({ type: "interact", action: offer.action, target_id: offer.targetId });
+  }
+
+  private setFixtures(states: FixtureState[]): void {
+    for (const { id, status } of states) {
+      this.statuses.set(id, status);
+      this.world.setOpen(id, status === "open");
+    }
+    const shut = (this.manifest?.fixtures ?? []).filter((f) => this.statuses.get(f.id) !== "open").flatMap((f) => f.cells);
+    this.grid?.block(shut);
+    this.sight?.block(shut);
+  }
+
   private onAction(action: Action): void {
     switch (action) {
       case "interact":
-        if (this.target) this.conn?.send({ type: "interact", target_id: this.target.id });
+        this.act("E");
+        break;
+      case "close":
+        this.act(this.offers.some((o) => o.key === "Shift+E") ? "Shift+E" : "E", "close");
+        break;
+      case "use":
+        this.act("R");
         break;
       case "drop":
         this.conn?.send({ type: "drop" });
@@ -402,11 +477,17 @@ export class Game {
     this.self.setPose(this.pos, this.rot);
   }
 
-  /** Objects lie where the server says, or ride along at their holder's side. */
+  /**
+   * Objects lie where the server says, or ride along at their holder's side. The ones it says
+   * nothing about are out of sight or shut away: they are not drawn.
+   */
   private placeObjects(): void {
+    const known = new Set(this.objects.map((o) => o.id));
+    for (const [id, node] of this.world.objects) node.visible = known.has(id);
     for (const o of this.objects) {
       const node = this.world.objects.get(o.id);
       if (!node) continue;
+      node.scale.setScalar(o.inside ? INSIDE_SCALE : 1);
       const holder = o.held_by === this.selfId ? this.self : this.remotes.get(o.held_by ?? "")?.avatar;
       if (holder) {
         node.position.set(0.5, 0.8, 0.25);
@@ -419,16 +500,59 @@ export class Game {
 
   private updateTarget(): void {
     const carried = this.objects.find((o) => o.held_by === this.selfId);
+    const carrying = carried && this.thing(carried.id);
     const watching = this.onlyWatching && this.round?.state === "playing";
-    this.target = watching ? undefined : nearestTarget(this.pos[0], this.pos[2], this.targets(), this.wanted);
-    this.hud.setPrompt(promptLines(this.target, carried && this.objectNames.get(carried.id)));
+    const [x, , z] = this.pos;
+    const targets = watching ? [] : [...this.targets()];
+    const target = nearestTarget(x, z, targets, this.wanted, carrying);
+    this.offers = offers(x, z, targets, target, carrying);
+    this.hud.setPrompt(promptLines(target, this.offers, carrying));
+  }
+
+  private thing(id: string): Thing {
+    return { id, label: this.names.get(id) ?? id };
+  }
+
+  /** A door or container as a target. */
+  private fixture(id: string): Target | undefined {
+    const found = this.manifest?.fixtures.find((f) => f.id === id);
+    if (!found) return undefined;
+    const content = this.objects.find((o) => o.inside === id);
+    return {
+      ...this.thing(id),
+      kind: found.kind,
+      x: found.position[0],
+      z: found.position[2],
+      range: this.interactRange,
+      status: this.statuses.get(id) ?? "closed",
+      content: content && this.thing(content.id),
+      key: found.key ? this.thing(found.key) : undefined,
+      forcedBy: found.forced_by ? this.thing(found.forced_by) : undefined,
+    };
+  }
+
+  /** Nothing can be done through a wall or a closed door, except with the door itself. */
+  private reachable({ kind, x, z }: Target): boolean {
+    const view = kind === "door" ? this.walls : this.sight;
+    return kind === "place" || (view?.segmentWalkable(this.pos[0], this.pos[2], x, z) ?? true);
   }
 
   private *targets(): Generator<Target> {
+    for (const target of this.everything()) {
+      const near = Math.hypot(target.x - this.pos[0], target.z - this.pos[2]) <= target.range;
+      if (near && this.reachable(target)) yield target;
+    }
+  }
+
+  private *everything(): Generator<Target> {
     const range = this.interactRange;
-    for (const { id, position, held_by } of this.objects) {
-      const label = this.objectNames.get(id) ?? id;
-      if (held_by === null) yield { id, kind: "object", label, x: position[0], z: position[2], range };
+    for (const { id, position, held_by, inside } of this.objects) {
+      if (held_by !== null || inside !== null) continue; // a container stands for what is in it
+      yield { ...this.thing(id), kind: "object", x: position[0], z: position[2], range };
+    }
+    for (const { id } of this.manifest?.fixtures ?? []) {
+      const fixture = this.fixture(id);
+      if (fixture) yield fixture;
     }
     for (const [id, { info, avatar }] of this.remotes) {
       const { x, z } = avatar.root.position;

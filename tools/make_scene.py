@@ -7,8 +7,13 @@ and then ``build_scene.py``, and look at the result. Node names decide what each
 * ``wall_*``  blocks sight
 * ``roof_*``  hidden while your own avatar is under it
 * ``flow_*``  falls and starts again, ``extras.fall`` metres further down
-* ``obj_*``   interactable objects, ``extras.description``
-* ``spot_*``  where an object can lie at the start of a round (empty node)
+* ``obj_*``   interactable objects, ``extras.description``, and ``tool`` when it is used for
+  something
+* ``fix_*``   stays in place but opens and closes: ``extras.kind`` (door or container),
+  ``description``, and for a lock ``key`` and ``forced_by``. Its children are drawn closed;
+  ``extras.turn`` is how far each one turns when it opens
+* ``spot_*``  where an object can lie at the start of a round (empty node), ``extras.inside`` when
+  that is in a container
 * ``place_*`` places (empty node), ``extras.description``, ``radius``, and ``goal`` when players
   may have to find it
 * ``spawn_*`` spawn points (empty node)
@@ -54,6 +59,8 @@ POOL: Flat = (22, -26.5)
 POOL_R = 5.0
 CLIFF_X, CLIFF_Z = 7.0, -33.0
 CAVE_MOUTH: Rect = (21, -34.5, 23, CLIFF_Z)
+FALL: Rect = (20, -32, 24, -31)
+"""Where the water comes down. Whoever stood in it would see nothing."""
 CAVE: Rect = (17, -38.5, 26, -34.5)
 STREAM_START = -22.0
 STREAM_HALF = 1.5
@@ -130,6 +137,17 @@ SPOTS: list[Vec3] = [
     (-26.4, 0, -13.4),  # behind the cabin
 ]
 
+# What is in a container lies here.
+INSIDE: dict[str, Vec3] = {
+    "fix_cupboard": (-13.76, 0.94, -16.75),
+    "fix_strongbox": (-22.0, 0.24, -18.5),
+    "fix_barrel": (-28.5, 0.72, 3.5),
+    "fix_fishing_chest": (15.0, 0.2, -24.0),
+}
+RIM_OUT = ((0.46, 0.5), (0.4, 1.0))
+"""Radius and height of the rain barrel, from its middle to its rim."""
+TOOLS = ("key", "axe", "tinderbox", "bucket")
+
 GRASS, MEADOW, MOSS, DIRT = "#7fa650", "#8fb35a", "#5f8a45", "#c2a46d"
 BANK, BED = "#a08f66", "#5b7f86"
 BARK, DARK_BARK, WOOD, PALE_WOOD, PLANK = "#7a5636", "#5a3e28", "#9a6a3c", "#c59a63", "#ad7d4b"
@@ -183,6 +201,8 @@ def walkable(x: float, z: float, trees: Sequence[Flat]) -> bool:
         return False
     if x > CLIFF_X and z < CLIFF_Z:
         return inside(x, z, CAVE_MOUTH) or inside(x, z, CAVE)
+    if inside(x, z, FALL):
+        return False
     if to_shore(x, z) < 0:
         on_bridge = z > STREAM_START and abs(z - BRIDGE_Z) < 1.25
         on_ford = z > STREAM_START and abs(z - FORD_Z) < 1
@@ -587,6 +607,109 @@ def camp(w: SceneWriter, rng: random.Random) -> None:
     w.add("camp", m)
 
 
+def chest(m: Mesh, at: Vec3, size: Vec3, floor: float, color: str, lining: str) -> None:
+    """A box without a lid, with its floor at some height."""
+    (x, y, z), (w, h, d), t = at, size, 0.07
+    m.block((x, y, z), (w - t, floor, d - t), lining)
+    for side in (-1, 1):
+        m.block((x + side * (w - t) / 2, y, z), (t, h, d), color)
+        m.block((x, y, z + side * (d - t) / 2), (w - 2 * t, h, t), color)
+
+
+def fixtures(w: SceneWriter, rng: random.Random) -> None:
+    """Doors, lids and leaves, all of them closed."""
+
+    def fixture(
+        name: str,
+        kind: str,
+        description: str,
+        at: Flat,
+        parts: list[tuple[Mesh, Vec3, Vec3]],
+        **lock: str,
+    ) -> None:
+        """Each part turns around its own origin, by so much around each axis."""
+        x, z = at
+        extras: dict[str, object] = {"kind": kind, "description": description, **lock}
+        w.add(f"fix_{name}", at=(x, 0, z), extras=extras)
+        for n, (mesh, (px, py, pz), turn) in enumerate(parts):
+            offset = round(px - x, 3), py, round(pz - z, 3)
+            w.add(f"leaf_{name}_{n}", mesh, offset, {"turn": list(turn)}, parent=f"fix_{name}")
+
+    def door(long: Vec3) -> Mesh:
+        """A leaf of planks from its hinge to ``long``, along one axis."""
+        m = Mesh(rng, 0.08)
+        dx, _, dz = long
+        reach = abs(dx + dz)
+        thick = 0.045
+
+        def plank(a: float, b: float, y0: float, y1: float, t: float, color: str) -> None:
+            ends = [(dx / reach * v, dz / reach * v) for v in (a, b)]
+            lo = tuple(min(e[k] for e in ends) - (t if long[2 * k] == 0 else 0) for k in (0, 1))
+            hi = tuple(max(e[k] for e in ends) + (t if long[2 * k] == 0 else 0) for k in (0, 1))
+            m.box((lo[0], y0, lo[1]), (hi[0], y1, hi[1]), color)
+
+        for k in range(5):
+            a = k * reach / 5
+            plank(a, a + reach / 5 - 0.015, 0.02, 2.17, thick, PALE_WOOD if k % 2 else PLANK)
+        for y in (0.35, 1.7):
+            plank(0.03, reach - 0.05, y, y + 0.14, thick + 0.02, IRON)
+        plank(reach - 0.2, reach - 0.1, 1.0, 1.12, thick + 0.03, BRASS)
+        return m
+
+    far = math.radians(165)  # nearly flat against the wall
+    x = (FRONT_DOOR[0] + FRONT_DOOR[1]) / 2
+    leaf = (door((-1.46, 0, 0)), (FRONT_DOOR[1] - 0.02, 0.0, CABIN[3] - 0.08), (0.0, far, 0.0))
+    fixture("cabin_door", "door", "the cabin door", (x, CABIN[3] - WALL / 2), [leaf])
+    z = (STOREROOM_DOOR[0] + STOREROOM_DOOR[1]) / 2
+    hinge = STOREROOM_X + WALL - 0.08, 0.0, STOREROOM_DOOR[0] + 0.02
+    leaf = (door((0, 0, 1.46)), hinge, (0.0, far, 0.0))
+    fixture("storeroom_door", "door", "the storeroom door", (STOREROOM_X + WALL / 2, z), [leaf])
+
+    wide = math.radians(110)
+    x0, z0, x1, z1 = FURNITURE["cupboard"]
+    leaves: list[tuple[Mesh, Vec3, Vec3]] = []
+    for end, side in ((z0, 1), (z1, -1)):
+        m = Mesh(rng, 0.06)
+        m.box((-0.05, 0.08, min(0, side * 0.74)), (0, 1.86, max(0, side * 0.74)), PALE_WOOD)
+        m.block((-0.08, 0.95, side * 0.62), (0.05, 0.12, 0.05), BRASS)
+        leaves.append((m, (x0, 0.0, end), (0.0, -side * wide, 0.0)))
+    at = (x0 + x1) / 2, (z0 + z1) / 2
+    fixture("cupboard", "container", "the kitchen cupboard", at, leaves)
+
+    x0, z0, x1, z1 = FURNITURE["strongbox"]
+    x, z = (x0 + x1) / 2, (z0 + z1) / 2
+    lid = Mesh(rng, 0.06)
+    lid.box((0, 0, -0.42), (0.94, 0.14, 0.42), DARK_STONE)
+    lid.box((0.92, -0.2, -0.1), (0.98, 0.08, 0.1), BRASS)
+    for side in (-0.28, 0.28):
+        lid.box((-0.01, -0.01, side - 0.05), (0.95, 0.16, side + 0.05), IRON)
+    fixture(
+        "strongbox",
+        "container",
+        "the iron strongbox",
+        (x, z),
+        [(lid, (x - 0.47, 0.6, z), (0.0, 0.0, wide))],
+        key="obj_key",
+        forced_by="obj_axe",
+    )
+
+    x, z = -28.5, 3.5
+    lid = Mesh(rng, 0.06)
+    lid.column((0, 0, 0.43), 0.44, 0.44, 0.06, PALE_WOOD, 10)
+    lid.block((0, 0.06, 0.43), (0.12, 0.05, 0.3), WOOD)
+    edge: Vec3 = (x, 1.0, z - 0.43)
+    fixture("barrel", "container", "the rain barrel", (x, z), [(lid, edge, (-wide, 0.0, 0.0))])
+
+    x, z = 15.0, -24.0
+    lid = Mesh(rng, 0.06)
+    lid.box((-0.52, 0, 0), (0.52, 0.14, 0.74), WOOD)
+    for side in (-0.35, 0.35):
+        lid.box((side - 0.045, -0.02, 0), (side + 0.045, 0.16, 0.76), IRON)
+    edge = (x, 0.5, z - 0.37)
+    leaf = (lid, edge, (-wide, 0.0, 0.0))
+    fixture("fishing_chest", "container", "the fishing chest", (x, z), [leaf])
+
+
 def cabin(w: SceneWriter, rng: random.Random) -> None:
     x0, z0, x1, z1 = CABIN
     tall, rows = 2.7, 7
@@ -687,23 +810,17 @@ def cabin(w: SceneWriter, rng: random.Random) -> None:
             m.block((cx, 0.35, cz + 0.42), (0.5, 0.35, 0.1), DARK_STONE)
             m.column((cx, 1.0, cz), 0.12, 0.12, 1.7, IRON, 7)
         elif n == "cupboard":
-            m.block((cx, 0, cz), (0.5, 1.9, 1.5), WOOD)
-            for z in (-0.37, 0.37):
-                m.block((cx - 0.26, 0.12, cz + z), (0.05, 1.65, 0.66), PALE_WOOD)
-                m.block((cx - 0.3, 0.95, cz + z * 0.3), (0.05, 0.12, 0.05), BRASS)
+            m.box((r[2] - 0.06, 0, r[1]), (r[2], 1.9, r[3]), BARK)
+            for z in (r[1], r[3] - 0.06):
+                m.box((r[0], 0, z), (r[2] - 0.06, 1.9, z + 0.06), WOOD)
+            for y, thick in ((0, 0.12), (0.88, 0.05), (1.82, 0.08)):
+                m.box((r[0], y, r[1] + 0.06), (r[2] - 0.06, y + thick, r[3] - 0.06), WOOD)
         elif n == "strongbox":
-            m.block((cx, 0, cz), (0.9, 0.6, 0.8), IRON)
-            m.block((cx, 0.6, cz), (0.94, 0.14, 0.84), DARK_STONE)
-            m.block((cx + 0.46, 0.4, cz), (0.06, 0.22, 0.2), BRASS)
+            chest(m, (cx, 0, cz), (0.9, 0.6, 0.8), 0.24, IRON, DARK_BARK)
         elif n == "crates":
             m.block((cx, 0, cz + 0.05), (0.95, 0.85, 1.3), PLANK)
             m.block((cx, 0.85, cz + 0.05), (1.0, 0.06, 1.35), WOOD)
     m.block((-20.3, 1.5, -19.2), (0.4, 0.06, 0.6), WOOD)
-    # The doors stand open.
-    m.block((FRONT_DOOR[1] + 0.75, 0.02, z1 + 0.08), (1.45, 2.15, 0.09), PALE_WOOD)
-    m.block((FRONT_DOOR[1] + 1.3, 1.0, z1 + 0.15), (0.08, 0.14, 0.08), BRASS)
-    leaf = (STOREROOM_X + WALL + 0.07, 0.02, STOREROOM_DOOR[1] + 0.72)
-    m.block(leaf, (0.09, 2.15, 1.4), PALE_WOOD)
     for k in range(3):  # wood pile against the eastern wall
         for n in range(6 - k):
             at = x1 + 0.2, 0.16 + k * 0.28, -18.9 + n * 0.32 + k * 0.16
@@ -777,14 +894,23 @@ def landmarks(w: SceneWriter, rng: random.Random) -> None:
     boxes = Mesh(rng, 0.08)
     x, z = -28.5, 3.5
     boxes.column((x, 0, z), 0.4, 0.46, 0.5, WOOD, 9)
-    boxes.column((x, 0.5, z), 0.46, 0.4, 0.5, WOOD, 9)
     boxes.column((x, 0.44, z), 0.49, 0.49, 0.1, IRON, 9)
-    boxes.column((x, 1.0, z), 0.43, 0.43, 0.06, PALE_WOOD, 9)
+    staves = 10
+    for k in range(staves):  # the upper half is hollow
+        a, b = (math.tau * n / staves for n in (k, k + 1))
+        corners = [(math.cos(t), -math.sin(t)) for t in (a, b)]
+        low, high = ([(x + r * c, y, z + r * s) for c, s in corners] for r, y in RIM_OUT)
+        boxes.face([low[0], low[1], high[1], high[0]], WOOD)
+        rim = [(x + 0.35 * c, 1.0, z + 0.35 * s) for c, s in corners]
+        boxes.face([high[0], high[1], rim[1], rim[0]], PALE_WOOD)
+        deep = [(p[0], 0.72, p[2]) for p in rim]
+        boxes.face([rim[0], rim[1], deep[1], deep[0]], BARK)
+        boxes.face([deep[0], deep[1], (x, 0.72, z)], DARK_BARK)
     x, z = 15.0, -24.0
-    boxes.block((x, 0, z), (1.0, 0.5, 0.7), PLANK)
-    boxes.block((x, 0.5, z), (1.04, 0.14, 0.74), WOOD)
+    chest(boxes, (x, 0, z), (1.0, 0.5, 0.7), 0.2, PLANK, DARK_BARK)
     for side in (-0.35, 0.35):
-        boxes.block((x + side, 0, z), (0.08, 0.66, 0.78), IRON)
+        for end in (-1, 1):
+            boxes.block((x + side, 0, z + end * 0.36), (0.08, 0.49, 0.03), IRON)
     boxes.log((x + 0.8, 0, z + 0.3), (x + 0.3, 2.4, z - 0.2), 0.03, BARK, 4)
     w.add("boxes", boxes)
 
@@ -911,15 +1037,21 @@ def main() -> None:
     camp(w, rng)
     cabin(w, rng)
     landmarks(w, rng)
+    fixtures(w, rng)
 
     for n, spot in enumerate(SPOTS, start=1):
         w.add(f"spot_{n:02}", at=spot)
+    for container, spot in INSIDE.items():
+        w.add(f"spot_in_{container}", at=spot, extras={"inside": container})
     for (name, description, mesh), spot in zip(
         objects(rng), SPOTS[::2] + SPOTS[1::2], strict=False
     ):
-        w.add(f"obj_{name}", mesh, spot, {"description": description})
+        extras: dict[str, object] = {"description": description}
+        if name in TOOLS:
+            extras["tool"] = True
+        w.add(f"obj_{name}", mesh, spot, extras)
     for name, description, (x, z), radius, goal in PLACES:
-        extras: dict[str, object] = {"description": description, "radius": radius, "goal": goal}
+        extras = {"description": description, "radius": radius, "goal": goal}
         w.add(f"place_{name}", at=(x, 0, z), extras=extras)
     for n in range(15):
         a = math.tau * n / 15

@@ -51,13 +51,17 @@ test("a name tag cannot be read through a wall", async ({ browser, request }) =>
   const ana = await Player.join(browser, path, "Ana");
   const ben = await Player.join(browser, path, "Ben");
   const tag = ben.page.locator(".nametag", { hasText: "Ana" });
-  await ana.walkTo([-16.2, -14.5], 0.5); // in the cabin, behind the open door
+  await ana.walkTo([-16.2, -14.5], 0.5); // in the cabin; she opens the door on her way
   await ben.walkTo([-16.2, -9.5], 0.5); // in front of it
   await expect(tag).toBeVisible();
   await ben.walkTo([-20.5, -10.5], 0.5); // round the corner, no further away
   await expect(tag).toBeHidden();
   await ben.walkTo([-16.2, -9.5], 0.5);
   await expect(tag).toBeVisible();
+  await ben.walkTo([-16.2, -10.6], 0.4);
+  await expect(ben.page.locator(".prompt")).toContainText("E: close the cabin door");
+  await ben.page.keyboard.press("KeyE");
+  await expect(tag).toBeHidden();
 });
 
 test("a page and a server of different versions say so", async ({ page, request }) => {

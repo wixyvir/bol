@@ -15,11 +15,31 @@ export interface SceneManifest {
   /** Same cells, ``#`` where one can see through; null without walls. */
   sight: WalkGridData | null;
   objects: { id: string; description: string; position: [number, number, number] }[];
+  spots: { id: string; inside: string | null; position: [number, number, number] }[];
+  fixtures: {
+    id: string;
+    description: string;
+    position: [number, number, number];
+    kind: "door" | "container";
+    /** What a closed door blocks, as [column, row] of the grid. */
+    cells: [number, number][];
+    key: string | null;
+    forced_by: string | null;
+  }[];
   places: { id: string; description: string; position: [number, number, number]; radius: number }[];
 }
 
 export class WalkGrid {
+  /** Cells that are blocked for now, by closed doors. */
+  private readonly shut = new Set<number>();
+
   constructor(private readonly data: WalkGridData) {}
+
+  /** Replace the cells that are blocked for now. */
+  block(cells: Iterable<[number, number]>): void {
+    this.shut.clear();
+    for (const [i, j] of cells) this.shut.add(j * this.data.width + i);
+  }
 
   isWalkable(x: number, z: number): boolean {
     return this.cellWalkable(...this.cellOf(x, z));
@@ -85,6 +105,6 @@ export class WalkGrid {
 
   private cellWalkable(i: number, j: number): boolean {
     const { width, height, rows } = this.data;
-    return i >= 0 && i < width && j >= 0 && j < height && rows[j]?.[i] === "#";
+    return i >= 0 && i < width && j >= 0 && j < height && rows[j]?.[i] === "#" && !this.shut.has(j * width + i);
   }
 }

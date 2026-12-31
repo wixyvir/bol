@@ -31,8 +31,9 @@ from bol.game.settings import (
     Tone,
 )
 from bol.game.state import RoundState
+from bol.world.fixtures import FixtureStatus
 
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 
 
 class _Message(BaseModel):
@@ -147,10 +148,16 @@ class StartMsg(_Message):
     type: Literal["start"] = "start"
 
 
+InteractAction = Literal["take", "give", "find", "open", "close", "put_in", "use"]
+
+
 class InteractMsg(_Message):
-    """Use the one interact action on an object, player or place in range."""
+    """Do something with an object, player, place, door or container in range. ``find`` is for
+    goals that only need you to be there. The client says what it offered to the player, so that a
+    door somebody just opened is not closed by mistake."""
 
     type: Literal["interact"] = "interact"
+    action: InteractAction
     target_id: str = Field(max_length=100)
 
 
@@ -232,13 +239,19 @@ class ObjectState(_Message):
     id: str
     position: Vec3 = Field(description="Where it lies, or was picked up when somebody carries it")
     held_by: str | None = Field(description="Id of the player carrying it")
+    inside: str | None = Field(description="Id of the open container it lies in")
+
+
+class FixtureState(_Message):
+    id: str
+    status: FixtureStatus
 
 
 class WelcomeMsg(_Message):
     """Sent once after a successful ``join``."""
 
     type: Literal["welcome"] = "welcome"
-    protocol_version: Literal[7] = PROTOCOL_VERSION
+    protocol_version: Literal[8] = PROTOCOL_VERSION
     room_id: str
     player_id: str
     resume_token: str = Field(
@@ -275,9 +288,12 @@ class SnapshotMsg(_Message):
 
 
 class WorldMsg(_Message):
-    """Where every object is, sent on joining and on every change."""
+    """Doors, containers and objects, sent on joining and on every change. Each player gets their
+    own: only objects they can see or have seen, where they last saw them. Never what is in a
+    closed container. A client must not show any other object."""
 
     type: Literal["world"] = "world"
+    fixtures: list[FixtureState]
     objects: list[ObjectState]
 
 
@@ -349,6 +365,19 @@ InteractionOutcome = Literal[
     "hands_full",
     "only_watching",
     "unknown_target",
+    "opened",
+    "closed",
+    "unlocked",
+    "forcing",
+    "forced",
+    "interrupted",
+    "put_in",
+    "already_open",
+    "already_closed",
+    "not_open",
+    "locked",
+    "doorway_blocked",
+    "cannot_use",
 ]
 
 

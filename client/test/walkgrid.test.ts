@@ -12,6 +12,15 @@ describe("WalkGrid", () => {
     expect(grid.isWalkable(3, 0.5)).toBe(false);
   });
 
+  it("lets doors open and close", () => {
+    const hall = new WalkGrid({ origin: [0, 0], cell_size: 1, width: 3, height: 1, rows: ["###"] });
+    hall.block([[1, 0]]);
+    expect(hall.segmentWalkable(0.5, 0.5, 2.5, 0.5)).toBe(false);
+    expect(hall.slide(0.5, 0.5, 1, 0)).toEqual([0.5, 0.5]);
+    hall.block([]);
+    expect(hall.segmentWalkable(0.5, 0.5, 2.5, 0.5)).toBe(true);
+  });
+
   it("slides along a blocked cell", () => {
     // Moving diagonally towards the hole from (0.9, 0.5): the diagonal is blocked, x alone is free.
     expect(grid.slide(0.9, 0.5, 0.5, 0.5)).toEqual([1.4, 0.5]);

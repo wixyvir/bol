@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
-import { expect, type Browser, type Page } from "@playwright/test";
-import type { ClientMessage, ServerMessage, SnapshotMsg } from "../src/protocol";
+import { type APIRequestContext, expect, type Browser, type Page } from "@playwright/test";
+import type { ClientMessage, ServerMessage, SnapshotMsg, WorldMsg } from "../src/protocol";
 import { WalkGrid, type SceneManifest } from "../src/game/walkgrid";
 
 type Point = [number, number];
 
 const scene = JSON.parse(readFileSync(new URL("../../assets/scene.json", import.meta.url), "utf8")) as SceneManifest;
 const grid = new WalkGrid(scene.grid);
+const sight = new WalkGrid(scene.sight!);
+
+export function nameOf(objectId: string): string {
+  return scene.objects.find((o) => o.id === objectId)?.description ?? objectId;
+}
 
 /** A player in their own browser, plus what the server told them. */
 export class Player {
@@ -61,12 +66,39 @@ export class Player {
     return found && [found.position[0], found.position[2]];
   }
 
-  /** Where the server last said an object is; every round starts with them somewhere else. */
+  private get world(): WorldMsg | undefined {
+    return this.messages.filter((m) => m.type === "world").at(-1);
+  }
+
+  /** Objects this player knows of, other than in containers. Every round deals them anew. */
+  knownObjects(): string[] {
+    return (this.world?.objects ?? []).filter((o) => o.inside === null && o.held_by === null).map((o) => o.id);
+  }
+
+  /** Whether the server tells this player anything about an object. */
+  knows(id: string): boolean {
+    return this.world?.objects.some((o) => o.id === id) ?? false;
+  }
+
+  status(fixtureId: string): string | undefined {
+    return this.world?.fixtures.find((f) => f.id === fixtureId)?.status;
+  }
+
+  /** Where the server last said an object is. */
   objectAt(id: string): Point {
-    const world = this.messages.filter((m) => m.type === "world").at(-1);
-    const found = world?.objects.find((o) => o.id === id);
+    const found = this.world?.objects.find((o) => o.id === id);
     if (!found) throw new Error(`nobody said where ${id} is`);
     return [found.position[0], found.position[2]];
+  }
+
+  /** The object or place this player has to find, if they can go there right away. */
+  async knownGoal(): Promise<{ at: Point; range: number } | undefined> {
+    const wanted = await this.page.locator(".goal strong").innerText();
+    const place = scene.places.find((p) => p.description === wanted);
+    if (place) return { at: [place.position[0], place.position[2]], range: place.radius - 0.5 };
+    const object = scene.objects.find((o) => o.description === wanted);
+    if (object && this.knownObjects().includes(object.id)) return { at: this.objectAt(object.id), range: 1 };
+    return undefined;
   }
 
   position(): Point {
@@ -79,11 +111,12 @@ export class Player {
   async walkTo(goal: Point, range: number): Promise<void> {
     const held = new Set<string>();
     const deadline = Date.now() + 90_000;
-    while (distance(this.position(), goal) > range) {
+    while (!isAt(this.position(), goal, range)) {
       if (Date.now() > deadline) throw new Error(`stuck at ${this.position()} on the way to ${goal}`);
       // Plan again from where we are: software rendering runs at a few frames per second, so
       // steps are long and overshoot any fixed list of waypoints.
       const here = this.position();
+      await this.openDoorAt(here, held);
       const path = findPath(here, goal, range);
       const ahead = path.slice(1, 4).filter(([x, z]) => grid.segmentWalkable(...here, x, z));
       const [tx, tz] = ahead.at(-1) ?? path[1] ?? goal;
@@ -101,17 +134,57 @@ export class Player {
     for (const key of held) await this.page.keyboard.up(key);
   }
 
+  /** Open a closed door that is in reach, as every way through one leads there on purpose. */
+  private async openDoorAt(here: Point, held: Set<string>): Promise<void> {
+    const door = scene.fixtures.find(
+      (f) => f.kind === "door" && this.status(f.id) === "closed" && distance(here, at(f.position)) < 1.6,
+    );
+    if (!door) return;
+    for (const key of held) await this.page.keyboard.up(key);
+    held.clear();
+    await expect(this.page.locator(".prompt")).toContainText(`E: open ${door.description}`);
+    await this.page.keyboard.press("KeyE");
+    await expect.poll(() => this.status(door.id)).toBe("open");
+  }
+
+  /** Walk up to a door or container. */
+  async walkToFixture(id: string): Promise<void> {
+    const found = scene.fixtures.find((f) => f.id === id);
+    if (!found) throw new Error(`no ${id} in the scene`);
+    await this.walkTo(at(found.position), 1.4);
+  }
+
   /** Read the goal card, walk to the target and press E. */
   async completeGoal(): Promise<void> {
     const wanted = await this.page.locator(".goal strong").innerText();
-    const object = scene.objects.find((o) => o.description === wanted);
-    const place = scene.places.find((p) => p.description === wanted);
-    if (object) await this.walkTo(this.objectAt(object.id), 1);
-    else if (place) await this.walkTo([place.position[0], place.position[2]], place.radius - 0.5);
-    else throw new Error(`unknown goal ${wanted}`);
+    const goal = await this.knownGoal();
+    if (!goal) throw new Error(`nobody said where ${wanted} is`);
+    await this.walkTo(goal.at, goal.range);
     await expect(this.page.locator(".prompt")).toContainText(`${wanted}`);
     await this.page.keyboard.press("KeyE");
   }
+}
+
+/** Rooms are dealt at random: make new ones until ``prepare`` finds what the test needs. */
+export async function luckyRoom<T>(
+  request: APIRequestContext,
+  prepare: (path: string) => Promise<T | undefined>,
+): Promise<T> {
+  for (let n = 0; n < 15; n++) {
+    const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+    const found = await prepare(path);
+    if (found) return found;
+  }
+  throw new Error("no room had what the test needs");
+}
+
+function at([x, , z]: [number, number, number]): Point {
+  return [x, z];
+}
+
+/** Close enough, and not on the other side of a wall. */
+function isAt(here: Point, goal: Point, range: number): boolean {
+  return distance(here, goal) <= range && sight.segmentWalkable(...here, ...goal);
 }
 
 function distance(a: Point, b: Point): number {
@@ -128,7 +201,7 @@ function findPath(from: Point, goal: Point, range: number): Point[] {
   const queue: Point[] = [start];
   for (const current of queue) {
     const [x, z] = centre(current);
-    if (distance([x, z], goal) <= range) {
+    if (isAt([x, z], goal, range)) {
       const path: Point[] = [];
       for (let c: Point | null = current; c; c = cameFrom.get(String(c)) ?? null) path.unshift(centre(c));
       return path;

@@ -27,6 +27,7 @@ class Navigator:
 
     def __init__(self, scene: SceneManifest) -> None:
         self._grid = scene.grid
+        self._scene = scene
         # Worked out once, so a search never holds up a tick: neighbours of each cell that can
         # be reached from the spawn points, with the length of the step.
         reached = self._flood([s.position for s in scene.spawns])
@@ -56,12 +57,13 @@ class Navigator:
         return rng.choice(around) if around else self.random_point(rng)
 
     def find_path(self, start: Point, goal: Point, within: float) -> list[Point] | None:
-        """Waypoints from ``start`` to a spot at most ``within`` metres from ``goal``.
+        """Waypoints from ``start`` to a spot at most ``within`` metres from ``goal``, on the same
+        side of the wall. Closed doors do not count: whoever walks has to open them.
 
         The goal itself may be unwalkable (a well, a pond). An empty list means already there,
         ``None`` that no such spot can be reached. Every leg is a walkable straight line.
         """
-        if math.dist(start, goal) <= within:
+        if self.is_at(start, goal, within):
             return []
         first = self._index.get(self._grid.cell_of(*start))
         ends = self._cells_within(goal, within)
@@ -97,6 +99,10 @@ class Navigator:
                 )
         return None
 
+    def is_at(self, point: Point, goal: Point, within: float) -> bool:
+        """Close enough, with no wall in between."""
+        return math.dist(point, goal) <= within and self._scene.sees(*point, *goal)
+
     def _cells_within(self, goal: Point, within: float) -> set[int]:
         (i0, j0), (i1, j1) = (
             self._grid.cell_of(goal[0] + d * within, goal[1] + d * within) for d in (-1, 1)
@@ -105,7 +111,7 @@ class Navigator:
         for i in range(i0, i1 + 1):
             for j in range(j0, j1 + 1):
                 n = self._index.get((i, j))
-                if n is not None and math.dist(self._centres[n], goal) <= within:
+                if n is not None and self.is_at(self._centres[n], goal, within):
                     found.add(n)
         return found
 

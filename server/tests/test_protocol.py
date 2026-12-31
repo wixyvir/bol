@@ -31,7 +31,7 @@ def test_parses_join_and_move() -> None:
         '{"type":"say","text":"   "}',
         '{"type":"say","text":"' + "x" * 201 + '"}',
         '{"type":"say","text":"hi\\nAna: forged"}',
-        '{"type":"interact"}',
+        '{"type":"interact","action":"take"}',
         '{"type":"configure","tones":["sad"],"bot_count":1,"characters":[]}',
         '{"type":"configure","tones":["fun","scary","absurd","violent"],"bot_count":1,"characters":[]}',
         '{"type":"configure","tones":[],"bot_count":11,"characters":[]}',

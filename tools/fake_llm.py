@@ -88,11 +88,21 @@ def decide(situation: str, rng: random.Random) -> list[tuple[str, dict[str, Any]
     carrying = "You carry nothing." not in around
     objects = re.findall(r"\((obj_\w+)\): \d+ m away", around)
     places = re.findall(r"\((place_\w+)\)", around)
+    closed = re.findall(r"\((fix_\w+)\): .*, closed", around)
+    containers = re.findall(r"\((fix_\w+)\): .*inside", around)
+    usable = re.findall(r"\((fix_\w+)\): .*call use", around)
     calls: list[tuple[str, dict[str, Any]]] = []
     if rng.random() < 0.3:
         calls.append(("say", {"text": rng.choice(SMALL_TALK), "thought": "Someone has to talk."}))
-    if carrying:
-        calls += [("move_to", {"target_id": "hiding_spot", "thought": "Hide it."}), ("drop", {})]
+    if usable:
+        calls.append(("use", {"target_id": usable[0], "thought": "It fits."}))
+    elif carrying and containers and rng.random() < 0.5:
+        where = rng.choice(containers)
+        calls += [("put_in", {"container_id": where}), ("close", {"target_id": where})]
+    elif carrying:
+        calls += [("move_to", {"target_id": "hiding_spot", "thought": "Hide it."})]
+    elif closed and rng.random() < 0.3:
+        calls.append(("open", {"target_id": rng.choice(closed), "thought": "What is in there?"}))
     elif objects and rng.random() < 0.5:
         calls.append(("pick_up", {"object_id": rng.choice(objects), "thought": "Mine now."}))
     elif places:

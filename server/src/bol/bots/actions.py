@@ -49,7 +49,8 @@ class MoveTo(Action):
     """Walk to an object, a place or a player."""
 
     target_id: str = Field(
-        description=f"An id from the lists, or '{HIDING_SPOT}' for your quiet spot, away from all"
+        description=f"An id from the lists, or '{HIDING_SPOT}' for your quiet spot, away from all. "
+        "What you carry you leave there, hidden"
     )
 
 
@@ -60,7 +61,7 @@ class Follow(Action):
 
 
 class PickUp(Action):
-    """Walk to an object lying on the ground and pick it up. You can carry one object."""
+    """Walk to an object and pick it up, also out of a container. You can carry one object."""
 
     object_id: str
 
@@ -73,6 +74,31 @@ class Give(Action):
     """Walk to a player and hand them the object you carry."""
 
     player_id: str
+
+
+class Open(Action):
+    """Walk to a door or a container and open it. A locked one needs its key or the right tool in
+    your hands."""
+
+    target_id: str
+
+
+class Close(Action):
+    """Walk to a door or a container and close it. Nobody sees what is in a closed container."""
+
+    target_id: str
+
+
+class PutIn(Action):
+    """Walk to a container and put the object you carry inside. It stays open until you close it."""
+
+    container_id: str
+
+
+class Use(Action):
+    """Walk to something and use the object you carry on it, such as a key on a lock."""
+
+    target_id: str
 
 
 class Wait(Action):
@@ -88,6 +114,10 @@ _TOOLS: dict[str, type[Action]] = {
     "pick_up": PickUp,
     "drop": Drop,
     "give": Give,
+    "open": Open,
+    "close": Close,
+    "put_in": PutIn,
+    "use": Use,
     "wait": Wait,
 }
 

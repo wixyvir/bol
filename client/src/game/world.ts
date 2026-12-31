@@ -12,6 +12,8 @@ const SHADOWS_M = 32;
 const SHADOW_STEP_M = 4;
 const SUN = new THREE.Vector3(-34, 30, 22);
 const FALL_SPEED = 5;
+/** How long a door takes to swing open. */
+const SWING_S = 0.5;
 /** Fewer pixels when the processor has to draw them. */
 const SOFTWARE_PIXEL_RATIO = 0.75;
 
@@ -20,6 +22,14 @@ interface Flow {
   node: THREE.Object3D;
   top: number;
   fall: number;
+}
+
+/** A door, a lid: its parts turn around their own origin, by ``turn`` radians when it is open. */
+interface Fixture {
+  parts: { node: THREE.Object3D; turn: THREE.Vector3 }[];
+  open: boolean;
+  /** 0 is closed, 1 is open. */
+  amount: number;
 }
 
 /** Renderer, camera, lights and the static scene loaded from the GLB. */
@@ -33,6 +43,7 @@ export class World {
   private readonly seeThrough = new SeeThrough();
   private readonly roofs: { node: THREE.Object3D; box: THREE.Box3 }[] = [];
   private readonly flows: Flow[] = [];
+  private readonly fixtures = new Map<string, Fixture>();
   private readonly slowFrames = new SlowFrames();
   private readonly labels = new CSS2DRenderer();
   private readonly bubbles: BubbleLayer;
@@ -108,7 +119,17 @@ export class World {
       const kind = node.name.split("_")[0]!;
       // Where one can walk is gameplay data, not something to look at.
       if (kind === "walk") node.visible = false;
-      if (kind === "obj") this.objects.set(node.name, node);
+      if (kind === "obj") {
+        this.objects.set(node.name, node);
+        node.visible = false; // until the server says where it is
+      }
+      if (kind === "fix") {
+        const parts = node.children.map((part) => ({
+          node: part,
+          turn: new THREE.Vector3(...((part.userData.turn as [number, number, number] | undefined) ?? [0, 0, 0])),
+        }));
+        this.fixtures.set(node.name, { parts, open: false, amount: 0 });
+      }
       if (kind === "roof") this.roofs.push({ node, box: new THREE.Box3().setFromObject(node) });
       if (kind === "flow") {
         const fall = Number(node.userData.fall);
@@ -131,9 +152,26 @@ export class World {
     for (const node of this.objects.values()) this.scene.attach(node);
   }
 
+  setOpen(id: string, open: boolean): void {
+    const fixture = this.fixtures.get(id);
+    if (fixture) fixture.open = open;
+  }
+
+  private swing(dt: number): void {
+    for (const fixture of this.fixtures.values()) {
+      const goal = Number(fixture.open);
+      if (fixture.amount === goal) continue;
+      const step = dt / SWING_S;
+      fixture.amount = Math.min(1, Math.max(0, fixture.amount + (goal ? step : -step)));
+      const eased = fixture.amount ** 2 * (3 - 2 * fixture.amount);
+      for (const { node, turn } of fixture.parts) node.rotation.set(turn.x * eased, turn.y * eased, turn.z * eased);
+    }
+  }
+
   /** Your avatar is here now, seen from ``distance`` away: move the sun and lift the roof. */
   follow(x: number, z: number, distance: number, dt: number): void {
     this.keepUp(dt);
+    this.swing(dt);
     this.moveSun(x, z);
     let indoors = false;
     for (const { node, box } of this.roofs) {

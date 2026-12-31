@@ -170,8 +170,10 @@ class SceneWriter:
         at: Vec3 = (0, 0, 0),
         extras: dict[str, object] | None = None,
         copies: Sequence[Placement] = (),
+        parent: str | None = None,
     ) -> None:
-        """Add a node. With ``copies``, its mesh is drawn once at each of them."""
+        """Add a node. With ``copies``, its mesh is drawn once at each of them. With ``parent``,
+        an earlier node, it moves along with that one and ``at`` counts from there."""
         node = gl.Node(name=name, translation=list(at), extras=extras or {})
         if mesh is not None:
             self._gltf.meshes.append(gl.Mesh(name=name, primitives=[self._primitive(mesh)]))
@@ -189,8 +191,12 @@ class SceneWriter:
             }
             self._gltf.extensionsUsed = ["EXT_mesh_gpu_instancing"]
         self._gltf.nodes.append(node)
-        root = self._gltf.scenes[0]
-        root.nodes = [*(root.nodes or []), len(self._gltf.nodes) - 1]
+        above = next((n for n in self._gltf.nodes if n.name == parent), None) if parent else None
+        if above is None:
+            root = self._gltf.scenes[0]
+            root.nodes = [*(root.nodes or []), len(self._gltf.nodes) - 1]
+        else:
+            above.children = [*(above.children or []), len(self._gltf.nodes) - 1]
 
     def _primitive(self, mesh: Mesh) -> gl.Primitive:
         # Faces of the same colour share their corners.

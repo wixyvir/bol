@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bol.config import REPO_ROOT
-from bol.llm.client import LLMReply, LLMRequest
+from bol.llm.client import LLMReply, LLMRequest, ToolCall
 from bol.llm.log import CallLog
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -25,6 +25,19 @@ def test_report_sums_up_without_quoting_players(tmp_path: Path) -> None:
     assert "Round r-1 (some-model): 4 calls" in lines[0] and "30 tokens in, 6 out" in lines[0]
     assert lines[2].split() == ["idle", "4", "3", "0", "1", "2.0s", "9.0s"]
     assert "private" not in "\n".join(lines)
+
+
+def test_report_counts_what_bots_do_and_what_went_wrong(tmp_path: Path) -> None:
+    path = tmp_path / "calls.sqlite"
+    calls = CallLog(path)
+    failed = "[1:02] Your plan failed: the chest is locked."
+    refused = '[0:30] (You could not do that: unknown tool "fly")'
+    for prompt in (f"{refused}\n{failed}", f"{refused}\n{failed}\n[1:40] Your plan failed: no."):
+        request = LLMRequest("s", prompt, tags={"round": "r-1", "bot": "Mo", "trigger": "idle"})
+        reply = LLMReply(tool_calls=(ToolCall("open", "{}"), ToolCall("say", "{}")))
+        calls.record(request, reply, "ok", 1)
+    calls.close()
+    assert report(path)[-1] == "  actions: open 2, say 2; 1 refused, 2 plans failed"
 
 
 def test_a_log_from_before_models_were_recorded(tmp_path: Path) -> None:

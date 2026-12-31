@@ -1,4 +1,52 @@
 {
+  "fix_barrel": {
+    "fr": "le tonneau d'eau de pluie",
+    "es": "el barril de agua de lluvia",
+    "de": "die Regentonne",
+    "it": "il barile dell'acqua piovana",
+    "pt": "o barril de água da chuva",
+    "nl": "de regenton"
+  },
+  "fix_cabin_door": {
+    "fr": "la porte de la cabane",
+    "es": "la puerta de la cabaña",
+    "de": "die Tür der Hütte",
+    "it": "la porta della capanna",
+    "pt": "a porta da cabana",
+    "nl": "de deur van de hut"
+  },
+  "fix_cupboard": {
+    "fr": "le placard de la cuisine",
+    "es": "el armario de la cocina",
+    "de": "der Küchenschrank",
+    "it": "la credenza della cucina",
+    "pt": "o armário da cozinha",
+    "nl": "de keukenkast"
+  },
+  "fix_fishing_chest": {
+    "fr": "le coffre de pêche",
+    "es": "el baúl de pesca",
+    "de": "die Anglerkiste",
+    "it": "la cassa da pesca",
+    "pt": "o baú de pesca",
+    "nl": "de viskist"
+  },
+  "fix_storeroom_door": {
+    "fr": "la porte de la réserve",
+    "es": "la puerta de la despensa",
+    "de": "die Tür zur Vorratskammer",
+    "it": "la porta del ripostiglio",
+    "pt": "a porta da despensa",
+    "nl": "de deur van de voorraadkamer"
+  },
+  "fix_strongbox": {
+    "fr": "le coffre-fort en fer",
+    "es": "la caja fuerte de hierro",
+    "de": "die eiserne Truhe",
+    "it": "la cassaforte di ferro",
+    "pt": "o cofre de ferro",
+    "nl": "de ijzeren geldkist"
+  },
   "obj_axe": {
     "fr": "une hache rouillée",
     "es": "un hacha oxidada",
