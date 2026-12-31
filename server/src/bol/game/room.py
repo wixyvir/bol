@@ -14,6 +14,7 @@ import secrets
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Literal, Protocol
 
 from bol.game.goals import MIN_PLAYERS_FOR_PLAYER_GOALS, Goal, assign_goals
@@ -46,8 +47,8 @@ from bol.net.protocol import (
     WelcomeMsg,
     WorldMsg,
 )
-from bol.world.fixtures import FORCE_S, Fixture, closed_doors, fixtures_at_start
-from bol.world.scene import SceneManifest
+from bol.world.fixtures import FORCE_S, Condition, Fixture, closed_doors, fixtures_at_start
+from bol.world.scene import Role, SceneManifest
 
 log = logging.getLogger(__name__)
 
@@ -157,10 +158,15 @@ class WorldObject:
     held_by: str | None = None
     inside: str | None = None
     """The container it lies in."""
+    condition: Condition | None = None
 
     def state(self) -> ObjectState:
         return ObjectState(
-            id=self.id, position=self.position, held_by=self.held_by, inside=self.inside
+            id=self.id,
+            position=self.position,
+            held_by=self.held_by,
+            inside=self.inside,
+            condition=self.condition,
         )
 
 
@@ -656,6 +662,7 @@ class Room:
                 rank=rank,
                 time_s=f.time_s,
                 goal=self.round.goals[f.player_id].description if ended else None,
+                goal_kind=self.round.goals[f.player_id].kind if ended else None,
             )
             for rank, f in enumerate(self.round.finishers, start=1)
         ]
@@ -667,6 +674,7 @@ class Room:
                     rank=None,
                     time_s=None,
                     goal=goal.description,
+                    goal_kind=goal.kind,
                 )
                 for player_id, goal in self.round.goals.items()
                 if not self.round.has_finished(player_id)
@@ -709,8 +717,12 @@ class Room:
             outcome, object_id = self._interact_player(
                 player, self.players[target_id], give=action == "give"
             )
+        elif action == "find" and target_id in self.fixtures:
+            outcome = self._look_into(player, self.fixtures[target_id])
         elif action == "find":
             outcome = self._interact_place(player, target_id)
+        elif action == "use" and target_id in self.objects:
+            outcome = self._light(player, self.objects[target_id])
         elif action in ("open", "close", "put_in", "use") and target_id in self.fixtures:
             outcome, object_id = self._interact_fixture(player, self.fixtures[target_id], action)
         else:
@@ -790,12 +802,16 @@ class Room:
         fixture: Fixture,
         action: Literal["open", "close", "put_in", "use"],
     ) -> tuple[InteractionOutcome, str | None]:
-        if not self._in_reach(player, fixture.entity.position, through=fixture.id):
+        if not self._reaches(player, fixture):
             return "out_of_range", None
         held = self.held_object(player.id)
+        if not fixture.entity.opens:
+            if action != "use":
+                return "unknown_target", None
+            return self._use_on_fire_or_water(player, fixture, held)
         match action:
             case "open":
-                return fixture.open(player.id), None
+                outcome = fixture.open(player.id)
             case "close":
                 return fixture.close(player.id, self._in_the_way(fixture)), None
             case "put_in":
@@ -804,7 +820,52 @@ class Room:
                 outcome = fixture.use(held and held.id, player.id)
                 if outcome == "forcing" and player.id not in self._forcing:
                     self._forcing[player.id] = fixture.id, self.clock() + FORCE_S
-                return outcome, None
+        if outcome in ("opened", "unlocked") and self._try_finish(player, fixture.id):
+            return "goal_completed", None
+        return outcome, None
+
+    def _use_on_fire_or_water(
+        self, player: Player, fixture: Fixture, held: WorldObject | None
+    ) -> tuple[InteractionOutcome, str | None]:
+        if held is None:
+            return "cannot_use", None
+        role = self._roles.get(held.id)
+        outcome, held.condition = fixture.kindle(role, held.condition, player.id, self.clock())
+        if outcome in ("lit", "filled") and self._try_finish(player, fixture.id):
+            return "goal_completed", held.id
+        return outcome, held.id
+
+    def _look_into(self, player: Player, fixture: Fixture) -> InteractionOutcome:
+        """Whoever has to see what is behind a lock may find it open already."""
+        if not self._reaches(player, fixture):
+            return "out_of_range"
+        if fixture.is_open and self._try_finish(player, fixture.id):
+            return "goal_completed"
+        return "nothing"
+
+    def _light(self, player: Player, obj: WorldObject) -> InteractionOutcome:
+        """Use what the player carries on something that lies there: only a light takes a flame."""
+        if (
+            obj.held_by is not None
+            or not self._in_reach(player, obj.position)
+            or self._is_shut_away(obj)
+        ):
+            return "out_of_range"
+        held = self.held_object(player.id)
+        if held is None or (self._roles.get(held.id), self._roles.get(obj.id)) != (
+            "tinder",
+            "light",
+        ):
+            return "cannot_use"
+        if obj.condition == "lit":
+            return "already_burning"
+        obj.condition = "lit"
+        return "lit"
+
+    @cached_property
+    def _roles(self) -> dict[str, Role]:
+        """What the objects that do something with fire and water are good for."""
+        return {o.id: o.role for o in self.scene.objects if o.role is not None}
 
     def _put_in(
         self, player: Player, container: Fixture, held: WorldObject | None
@@ -849,12 +910,12 @@ class Room:
             if (
                 held is None
                 or held.id != fixture.entity.forced_by
-                or not self._in_reach(player, fixture.entity.position)
+                or not self._reaches(player, fixture)
             ):
                 outcome: InteractionOutcome = "interrupted"
             elif self.clock() >= done_at:
                 fixture.force(player_id)
-                outcome = "forced"
+                outcome = "goal_completed" if self._try_finish(player, fixture_id) else "forced"
             else:
                 continue
             del self._forcing[player_id]
@@ -862,12 +923,21 @@ class Room:
                 InteractionMsg(target_id=fixture_id, outcome=outcome, object_id=None)
             )
 
+    def _reaches(self, player: Player, fixture: Fixture) -> bool:
+        entity = fixture.entity
+        return self._in_reach(player, entity.position, through=entity.id, within=entity.radius)
+
     def _in_reach(
-        self, player: Player, position: tuple[float, float, float], through: str | None = None
+        self,
+        player: Player,
+        position: tuple[float, float, float],
+        through: str | None = None,
+        within: float | None = None,
     ) -> bool:
         """Close enough and not on the other side of a wall or of a closed door, except the
         door it is about."""
-        if _distance(player.position, position) > self.game.interact_range + REACH_SLACK_M:
+        within = self.game.interact_range if within is None else within
+        if _distance(player.position, position) > within + REACH_SLACK_M:
             return False
         line = player.position[0], player.position[2], position[0], position[2]
         door = self.door_between(*line)
@@ -942,6 +1012,8 @@ class Room:
         if self.bots is not None and self.round.playing:
             self.bots.step()
         self._force_locks()
+        for fixture in self.fixtures.values():
+            fixture.burn_down(self.clock())
         state = [o.state() for o in self.objects.values()], self._fixture_states()
         if state != self._state or self.tick % LOOK_EVERY_TICKS == 0:
             self._state = state
@@ -966,10 +1038,11 @@ class Room:
         for obj in self.objects.values():
             old = known.get(obj.id)
             if self._can_see_object(player, obj):
-                if old is None or (old.position, old.held_by, old.inside) != (
+                if old is None or (old.position, old.held_by, old.inside, old.condition) != (
                     obj.position,
                     obj.held_by,
                     obj.inside,
+                    obj.condition,
                 ):
                     known[obj.id] = obj.state()
             elif old is not None and self._is_outdated(player, old):

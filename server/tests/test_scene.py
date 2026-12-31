@@ -16,7 +16,7 @@ from bol.world.scene import (
     load_names,
 )
 
-from .conftest import game_scene, tiny_scene
+from .conftest import camp_scene, game_scene, tiny_scene
 
 
 def test_committed_manifest_is_valid() -> None:
@@ -103,6 +103,7 @@ def test_every_thing_to_find_is_named_in_every_language() -> None:
     scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
     names = load_names(REPO_ROOT / "assets" / "names.json")
     things = {e.id for e in (*scene.objects, *scene.places, *scene.fixtures)}
+    things |= {f"{f.id}.task" for f in scene.fixtures if f.task}
     assert names.keys() == things
     for translations in names.values():
         assert translations.keys() == set(get_args(Language)) - {"en"}
@@ -156,6 +157,8 @@ def test_there_must_be_a_spot_for_every_object() -> None:
 
 
 def test_what_has_no_translation_keeps_its_name() -> None:
+    camp = camp_scene().named({"fix_fire.task": {"fr": "Allumer le feu"}}, "fr")
+    assert [f.task for f in camp.fixtures] == ["Allumer le feu", "Fill the bucket"]
     scene = game_scene().named({"obj_key": {"fr": "une clé"}}, "fr")
     assert [o.description for o in scene.objects] == ["une clé", "a lamp"]
     assert [p.description for p in scene.places] == ["the well"]

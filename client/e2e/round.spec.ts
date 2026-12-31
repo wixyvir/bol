@@ -1,23 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { luckyRoom, nameOf, Player } from "./helpers";
+import { isEasy, luckyRoom, luckyRound, nameOf, Player } from "./helpers";
 
-test("two players play a full round: chat, goals, podium, play again", async ({ browser, request }, testInfo) => {
+test("two players play a full round: chat, goals, podium, play again", async ({ browser, request, baseURL }, testInfo) => {
   test.setTimeout(300_000);
   // Both have something to find that takes no searching.
-  const [ana, ben] = await luckyRoom(request, async (path) => {
-    const players = [await Player.join(browser, path, "Ana"), await Player.join(browser, path, "Ben")] as const;
-    const [host, guest] = players;
-    // Only the host can start.
-    await expect(guest.page.locator(".card.round")).toContainText("Waiting for the host");
-    await host.page.getByRole("button", { name: "Start the round" }).click();
-    for (const { page } of players) {
-      await expect(page.locator(".timer")).toHaveText(/^(10:00|9:5\d)$/);
-      await expect(page.locator(".goal")).toContainText("Your secret goal: find");
-    }
-    if ((await host.knownGoal()) && (await guest.knownGoal())) return players;
-    for (const { page } of players) await page.context().close();
-    return undefined;
-  });
+  const seats = await luckyRound(request, baseURL!, ["Ana", "Ben"], (dealt) => dealt.every(isEasy));
+  const [ana, ben] = [await Player.takeOver(browser, seats[0]!), await Player.takeOver(browser, seats[1]!)];
+  for (const { page } of [ana, ben]) {
+    await expect(page.locator(".timer")).toHaveText(/^(10:00|[89]:\d\d)$/);
+    await expect(page.locator(".goal")).toContainText("Your secret goal: find");
+  }
   expect(await ana.page.locator(".goal").innerText()).not.toBe(await ben.page.locator(".goal").innerText());
 
   // Proximity chat: Enter, type (game keys included), Enter. Ben is next to Ana at the start.
@@ -70,7 +62,7 @@ test("two players play a full round: chat, goals, podium, play again", async ({ 
 
   await ana.page.getByRole("dialog").getByRole("button", { name: "Play again" }).click();
   await expect(ben.page.getByRole("dialog")).toHaveCount(0);
-  await expect(ben.page.locator(".goal")).toContainText("Your secret goal: find");
+  await expect(ben.page.locator(".goal")).toContainText("Your secret goal:");
 });
 
 test("objects are picked up, seen in someone else's hands, and handed over", async ({ browser, request }) => {
@@ -78,6 +70,9 @@ test("objects are picked up, seen in someone else's hands, and handed over", asy
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
   const ana = await Player.join(browser, path, "Ana");
   const ben = await Player.join(browser, path, "Ben");
+  // Only the host can start.
+  await expect(ana.page.getByRole("button", { name: "Start the round" })).toBeVisible();
+  await expect(ben.page.locator(".card.round")).toContainText("Waiting for the host");
   const id = ana.knownObjects()[0]!;
   const book = nameOf(id);
   await ana.walkTo(ana.objectAt(id), 1);
@@ -143,4 +138,30 @@ test("the strongbox is locked until somebody brings the key or the axe", async (
   await ana.page.keyboard.press("KeyR");
   await expect.poll(() => ana.status("fix_strongbox"), { timeout: 15_000 }).toBe("open");
   await expect(prompt).toContainText(new RegExp(`E: put ${nameOf(tool)} in the iron strongbox and take`));
+});
+
+test("lighting the campfire is a goal, and everybody sees it burn", async ({ browser, request, baseURL }, testInfo) => {
+  test.setTimeout(240_000);
+  const [seat] = await luckyRound(
+    request,
+    baseURL!,
+    ["Ana"],
+    ([s]) => s!.goal === "Light the campfire" && s!.objects.includes("obj_tinderbox"),
+  );
+  const ana = await Player.takeOver(browser, seat!);
+  const ben = await Player.join(browser, seat!.path, "Ben");
+  const prompt = ana.page.locator(".prompt");
+  await expect(ana.page.locator(".goal")).toHaveText("Your secret goal: Light the campfire");
+  await ana.walkToFixture("fix_campfire", 1.8);
+  await expect(prompt).toContainText("The campfire is out. It takes a tin tinderbox, or a dented brass lantern that is lit.");
+
+  await ana.walkTo(ana.objectAt("obj_tinderbox"), 1);
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText("F: drop a tin tinderbox");
+  await ana.walkToFixture("fix_campfire", 1.8);
+  await expect(prompt).toContainText("R: light the campfire with a tin tinderbox");
+  await ana.page.keyboard.press("KeyR");
+  await expect(ana.page.locator(".goal")).toHaveText("Done: Light the campfire");
+  await expect.poll(() => ben.status("fix_campfire")).toBe("burning");
+  await ana.page.screenshot({ path: testInfo.outputPath("fire.png") });
 });

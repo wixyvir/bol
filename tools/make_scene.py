@@ -7,11 +7,13 @@ and then ``build_scene.py``, and look at the result. Node names decide what each
 * ``wall_*``  blocks sight
 * ``roof_*``  hidden while your own avatar is under it
 * ``flow_*``  falls and starts again, ``extras.fall`` metres further down
-* ``obj_*``   interactable objects, ``extras.description``, and ``tool`` when it is used for
-  something
-* ``fix_*``   stays in place but opens and closes: ``extras.kind`` (door or container),
-  ``description``, and for a lock ``key`` and ``forced_by``. Its children are drawn closed;
-  ``extras.turn`` is how far each one turns when it opens
+* ``obj_*``   interactable objects, ``extras.description``, ``tool`` when it is used for something,
+  and ``role`` when that is with fire or water (tinder, light or vessel)
+* ``fix_*``   stays in place, but one can do something with it: ``extras.kind`` (door, container,
+  fire or water), ``description``, for a lock ``key`` and ``forced_by``, ``radius`` when it is
+  reached from further away, and ``task`` when it can be somebody's goal. Children of a door or
+  container are drawn closed; ``extras.turn`` is how far each one turns when it opens
+* children of these with ``extras.when`` are only drawn in that state: burning, lit or full
 * ``spot_*``  where an object can lie at the start of a round (empty node), ``extras.inside`` when
   that is in a container
 * ``place_*`` places (empty node), ``extras.description``, ``radius``, and ``goal`` when players
@@ -147,6 +149,8 @@ INSIDE: dict[str, Vec3] = {
 RIM_OUT = ((0.46, 0.5), (0.4, 1.0))
 """Radius and height of the rain barrel, from its middle to its rim."""
 TOOLS = ("key", "axe", "tinderbox", "bucket")
+ROLES = {"tinderbox": "tinder", "lantern": "light", "bucket": "vessel"}
+"""What does something with fire and water."""
 
 GRASS, MEADOW, MOSS, DIRT = "#7fa650", "#8fb35a", "#5f8a45", "#c2a46d"
 BANK, BED = "#a08f66", "#5b7f86"
@@ -162,6 +166,7 @@ IRON, BRASS, RED, BLUE, CREAM, GLOW = (
     "#efe3c8",
     "#ffd98a",
 )
+FLAME, EMBER, GLASS = "#f0671f", "#ffa52e", "#a39a80"
 
 
 # ------------------------------------------------------------------------------ the lie of the land
@@ -625,11 +630,11 @@ def fixtures(w: SceneWriter, rng: random.Random) -> None:
         description: str,
         at: Flat,
         parts: list[tuple[Mesh, Vec3, Vec3]],
-        **lock: str,
+        **more: str | float,
     ) -> None:
         """Each part turns around its own origin, by so much around each axis."""
         x, z = at
-        extras: dict[str, object] = {"kind": kind, "description": description, **lock}
+        extras: dict[str, object] = {"kind": kind, "description": description, **more}
         w.add(f"fix_{name}", at=(x, 0, z), extras=extras)
         for n, (mesh, (px, py, pz), turn) in enumerate(parts):
             offset = round(px - x, 3), py, round(pz - z, 3)
@@ -691,6 +696,7 @@ def fixtures(w: SceneWriter, rng: random.Random) -> None:
         [(lid, (x - 0.47, 0.6, z), (0.0, 0.0, wide))],
         key="obj_key",
         forced_by="obj_axe",
+        task="See what is in the iron strongbox",
     )
 
     x, z = -28.5, 3.5
@@ -708,6 +714,30 @@ def fixtures(w: SceneWriter, rng: random.Random) -> None:
     edge = (x, 0.5, z - 0.37)
     leaf = (lid, edge, (-wide, 0.0, 0.0))
     fixture("fishing_chest", "container", "the fishing chest", (x, z), [leaf])
+
+    fixture("campfire", "fire", "the campfire", CAMP, [], task="Light the campfire")
+    flames(w)
+    task = "Fill the wooden bucket at the waterfall"
+    fixture("waterfall", "water", "the waterfall", POOL, [], radius=7.0, task=task)
+
+
+def flames(w: SceneWriter) -> None:
+    """Tongues of fire around the logs, each one a part that flickers on its own."""
+    rng = random.Random(8)  # its own, so that the rest of the scene stays as it is
+    for n in range(6):
+        a = math.tau * n / 5
+        out = 0.0 if n == 5 else 0.27
+        tall = 1.35 if n == 5 else rng.uniform(0.65, 0.95)
+        m = Mesh(rng, 0.03)
+        # Brightest at the bottom. From one share of its height to the next, and as thick as this.
+        for low, high, below, above, color in (
+            (0.0, 0.3, 0.2, 0.18, GLOW),
+            (0.3, 0.62, 0.18, 0.09, EMBER),
+            (0.62, 1.0, 0.09, 0.0, FLAME),
+        ):
+            m.column((0, tall * low, 0), below, above, tall * (high - low), color, 5, 0)
+        at = (round(out * math.cos(a), 3), 0.1, round(out * math.sin(a), 3))
+        w.add(f"flame_{n}", m, at, {"when": "burning"}, parent="fix_campfire")
 
 
 def cabin(w: SceneWriter, rng: random.Random) -> None:
@@ -956,7 +986,7 @@ def objects(rng: random.Random) -> list[tuple[str, str, Mesh]]:
 
     m = new("lantern", "a dented brass lantern")
     m.column((0, 0, 0), 0.18, 0.15, 0.08, BRASS, 7)
-    m.column((0, 0.08, 0), 0.11, 0.11, 0.24, GLOW, 7)
+    m.column((0, 0.08, 0), 0.11, 0.11, 0.24, GLASS, 7)
     for k in range(4):
         a = math.tau * k / 4
         x, z = 0.14 * math.cos(a), 0.14 * math.sin(a)
@@ -1049,7 +1079,16 @@ def main() -> None:
         extras: dict[str, object] = {"description": description}
         if name in TOOLS:
             extras["tool"] = True
+        if name in ROLES:
+            extras["role"] = ROLES[name]
         w.add(f"obj_{name}", mesh, spot, extras)
+    own = random.Random(9)
+    shine = Mesh(own, 0.02)
+    shine.column((0, 0.085, 0), 0.125, 0.125, 0.23, GLOW, 7)
+    w.add("glow_lantern", shine, extras={"when": "lit"}, parent="obj_lantern")
+    surface = Mesh(own, 0.02)
+    surface.column((0, 0.35, 0), 0.225, 0.225, 0.03, WATER, 9)
+    w.add("water_in_bucket", surface, extras={"when": "full"}, parent="obj_bucket")
     for name, description, (x, z), radius, goal in PLACES:
         extras = {"description": description, "radius": radius, "goal": goal}
         w.add(f"place_{name}", at=(x, 0, z), extras=extras)

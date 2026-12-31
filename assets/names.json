@@ -15,6 +15,22 @@
     "pt": "a porta da cabana",
     "nl": "de deur van de hut"
   },
+  "fix_campfire": {
+    "fr": "le feu de camp",
+    "es": "la hoguera",
+    "de": "das Lagerfeuer",
+    "it": "il falò",
+    "pt": "a fogueira",
+    "nl": "het kampvuur"
+  },
+  "fix_campfire.task": {
+    "fr": "Allumer le feu de camp",
+    "es": "Encender la hoguera",
+    "de": "Das Lagerfeuer anzünden",
+    "it": "Accendere il falò",
+    "pt": "Acender a fogueira",
+    "nl": "Het kampvuur aansteken"
+  },
   "fix_cupboard": {
     "fr": "le placard de la cuisine",
     "es": "el armario de la cocina",
@@ -46,6 +62,30 @@
     "it": "la cassaforte di ferro",
     "pt": "o cofre de ferro",
     "nl": "de ijzeren geldkist"
+  },
+  "fix_strongbox.task": {
+    "fr": "Voir ce que contient le coffre-fort en fer",
+    "es": "Ver qué hay en la caja fuerte de hierro",
+    "de": "Nachsehen, was in der eisernen Truhe ist",
+    "it": "Vedere cosa c'è nella cassaforte di ferro",
+    "pt": "Ver o que há no cofre de ferro",
+    "nl": "Kijken wat er in de ijzeren geldkist zit"
+  },
+  "fix_waterfall": {
+    "fr": "la cascade",
+    "es": "la cascada",
+    "de": "der Wasserfall",
+    "it": "la cascata",
+    "pt": "a cascata",
+    "nl": "de waterval"
+  },
+  "fix_waterfall.task": {
+    "fr": "Remplir le seau en bois à la cascade",
+    "es": "Llenar el cubo de madera en la cascada",
+    "de": "Den Holzeimer am Wasserfall füllen",
+    "it": "Riempire il secchio di legno alla cascata",
+    "pt": "Encher o balde de madeira na cascata",
+    "nl": "De houten emmer vullen bij de waterval"
   },
   "obj_axe": {
     "fr": "une hache rouillée",

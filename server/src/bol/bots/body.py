@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from bol.bots.senses import Senses
-from bol.game.room import Player, Room
+from bol.game.room import Player, Room, WorldObject
 from bol.world.fixtures import Fixture
 from bol.world.navigation import Navigator, Point
 
@@ -86,7 +86,8 @@ class PutIn:
 
 @dataclass(frozen=True)
 class Use:
-    fixture_id: str
+    target_id: str
+    """A fixture, or an object that lies somewhere."""
 
 
 @dataclass(frozen=True)
@@ -250,8 +251,8 @@ class Body:
                 return f"going to close {name(fixture_id)}"
             case PutIn(container_id):
                 return f"putting what you carry in {name(container_id)}"
-            case Use(fixture_id):
-                return f"using what you carry on {name(fixture_id)}"
+            case Use(target_id):
+                return f"using what you carry on {name(target_id)}"
             case Wait():
                 return "waiting"
             case Speak():
@@ -365,8 +366,8 @@ class Body:
                 return self._close(fixture_id, dt)
             case PutIn(container_id):
                 return self._put_in(container_id, dt)
-            case Use(fixture_id):
-                return self._use(fixture_id, dt)
+            case Use(target_id):
+                return self._use(target_id, dt)
 
     def _try_to_say(self, speech: Speak, since: float, now: float) -> bool:
         """Say it if it is the bot's turn. True when it is dealt with, said or not."""
@@ -488,24 +489,52 @@ class Body:
             text += f", and took {self._senses.name_of(taken.id)} out"
         return PlanEnded(text, True)
 
-    def _use(self, fixture_id: str, dt: float) -> PlanEnded | None:
-        what = self._senses.name_of(fixture_id)
+    def _use(self, target_id: str, dt: float) -> PlanEnded | None:
+        what = self._senses.name_of(target_id)
         if self._forcing:
-            return self._open(fixture_id)
+            return self._open(target_id)
         held = self._room.held_object(self._player.id)
         if held is None:
             return PlanEnded(f"you had nothing in your hands to use on {what}", False)
-        if (arrived := self._approach(fixture_id, dt)) is None:
+        if (arrived := self._approach(target_id, dt)) is None:
             return None
         if not arrived:
-            return self._no_way_to(fixture_id)
-        entity = self._room.fixtures[fixture_id].entity
-        if held.id not in (entity.key, entity.forced_by):
+            return self._no_way_to(target_id)
+        fixture = self._room.fixtures.get(target_id)
+        if fixture is None or not fixture.entity.opens:
+            return self._use_on_fire_or_water(target_id, held)
+        if held.id not in (fixture.entity.key, fixture.entity.forced_by):
             return PlanEnded(f"{self._senses.name_of(held.id)} is of no use on {what}", False)
-        return self._open(fixture_id)
+        return self._open(target_id)
+
+    def _use_on_fire_or_water(self, target_id: str, held: WorldObject) -> PlanEnded:
+        """Says what changed and what is in the bot's hands now, or it may do the same again."""
+        what, tool = self._senses.name_of(target_id), self._senses.name_of(held.id)
+        fixture = self._room.fixtures.get(target_id)
+        if fixture and fixture.entity.kind == "water" and held.condition == "full":
+            return PlanEnded(f"{tool} was full already, and you still carry it", False)
+        match self._room.interact(self._player.id, target_id, "use"):
+            case "lit":
+                return PlanEnded(f"you lit {what}, and still carry {tool}", True)
+            case "lit_carried":
+                return PlanEnded(f"you lit {tool} at {what}, and carry it burning", True)
+            case "put_out":
+                return PlanEnded(f"you put out {what}, and {tool} you carry is empty now", True)
+            case "filled":
+                return PlanEnded(f"you filled {tool} at {what}, and carry it full of water", True)
+            case "already_burning":
+                return PlanEnded(f"{what} was burning already", False)
+            case "not_burning":
+                return PlanEnded(f"{what} was not burning", False)
+            case "empty":
+                return PlanEnded(f"{tool} was empty: it takes water to put out {what}", False)
+            case "out_of_range":
+                return self._no_way_to(target_id)
+            case _:
+                return PlanEnded(f"{tool} is of no use on {what}", False)
 
     def _delivers(self) -> bool:
-        return any(isinstance(s, Hide | Drop | Give | PutIn) for s in self._plan)
+        return any(isinstance(s, Hide | Drop | Give | PutIn | Use) for s in self._plan)
 
     def _check_burden(self, now: float) -> str | None:
         """Objects cannot be taken from a holder, so a bot may not keep one forever."""
@@ -529,8 +558,8 @@ class Body:
         where = self._senses.where(target_id)
         if where is None:
             return False
-        place = next((p for p in self._room.scene.places if p.id == target_id), None)
-        arrived = self._walk(where, max(place.radius - 0.5, REACH_M) if place else REACH_M, dt)
+        radius = self._senses.radius_of(target_id)
+        arrived = self._walk(where, max(radius - 0.5, REACH_M) if radius else REACH_M, dt)
         player = self._senses.players.get(target_id)
         if arrived and player is not None and not self._senses.sees_player(target_id):
             return False  # they were last seen here, but are gone

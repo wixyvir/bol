@@ -14,13 +14,23 @@ export interface SceneManifest {
   grid: WalkGridData;
   /** Same cells, ``#`` where one can see through; null without walls. */
   sight: WalkGridData | null;
-  objects: { id: string; description: string; position: [number, number, number] }[];
+  objects: {
+    id: string;
+    description: string;
+    position: [number, number, number];
+    /** What it does with fire and water, if anything. */
+    role: "tinder" | "light" | "vessel" | null;
+  }[];
   spots: { id: string; inside: string | null; position: [number, number, number] }[];
   fixtures: {
     id: string;
     description: string;
     position: [number, number, number];
-    kind: "door" | "container";
+    kind: "door" | "container" | "fire" | "water";
+    /** How close one has to be, when that is not arm's length. */
+    radius: number | null;
+    /** What a player may have to do with it, as their goal says it. */
+    task: string;
     /** What a closed door blocks, as [column, row] of the grid. */
     cells: [number, number][];
     key: string | null;

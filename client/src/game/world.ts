@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import type { Avatar } from "./avatar";
 import { BubbleLayer } from "./bubbles";
+import type { FixtureState, ObjectState } from "../protocol";
 import { drawsInSoftware, SlowFrames } from "./graphics";
 import { SeeThrough } from "./seethrough";
 
@@ -14,6 +15,9 @@ const SUN = new THREE.Vector3(-34, 30, 22);
 const FALL_SPEED = 5;
 /** How long a door takes to swing open. */
 const SWING_S = 0.5;
+const FIRELIGHT = 0xff9440;
+/** Brightness of the light, and how far it reaches in metres. */
+const LIGHTS = { burning: { power: 20, reach: 16, height: 1.2 }, lit: { power: 3, reach: 8, height: 0.35 } };
 /** Fewer pixels when the processor has to draw them. */
 const SOFTWARE_PIXEL_RATIO = 0.75;
 
@@ -32,6 +36,17 @@ interface Fixture {
   amount: number;
 }
 
+/** Part of a fixture or object that is only there in some state, such as the flames of a fire. */
+interface Extra {
+  node: THREE.Object3D;
+  /** The fixture or object it belongs to. */
+  owner: string;
+  when: string;
+  /** Always in the scene, dark when it is off: a changing number of lights means new shaders, and
+   * a frozen screen meanwhile. */
+  light: THREE.PointLight | undefined;
+}
+
 /** Renderer, camera, lights and the static scene loaded from the GLB. */
 export class World {
   readonly scene = new THREE.Scene();
@@ -44,9 +59,14 @@ export class World {
   private readonly roofs: { node: THREE.Object3D; box: THREE.Box3 }[] = [];
   private readonly flows: Flow[] = [];
   private readonly fixtures = new Map<string, Fixture>();
+  private readonly extras: Extra[] = [];
+  /** Status of fixtures and condition of objects, by id. */
+  private readonly states = new Map<string, string | null>();
+  private time = 0;
   private readonly slowFrames = new SlowFrames();
   private readonly labels = new CSS2DRenderer();
   private readonly bubbles: BubbleLayer;
+  private readonly slow: boolean;
   private readonly abort = new AbortController();
 
   /** ``findPanels`` returns the elements over the scene that speech bubbles must avoid. */
@@ -55,6 +75,7 @@ export class World {
     findPanels: () => Iterable<Element>,
   ) {
     const slow = drawsInSoftware();
+    this.slow = slow;
     this.renderer = new THREE.WebGLRenderer({ antialias: !slow });
     this.renderer.setPixelRatio(slow ? SOFTWARE_PIXEL_RATIO : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -136,12 +157,20 @@ export class World {
         this.flows.push({ node, top: node.position.y, fall });
         node.position.y -= (this.flows.length * 0.37 * fall) % fall;
       }
-      if (node instanceof THREE.Mesh) {
+      const when = node.userData.when as string | undefined;
+      if (when) {
+        node.visible = false;
+        this.extras.push({ node, owner: node.parent?.name ?? "", when, light: undefined });
+      }
+      if (when && when !== "full" && node instanceof THREE.Mesh) {
+        // Flames shine by themselves, and nothing about them is lit from outside.
+        node.material = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+      } else if (node instanceof THREE.Mesh) {
         node.castShadow = kind !== "ground" && kind !== "far" && kind !== "flow";
         node.receiveShadow = true;
         const matte = this.matte(node.material as THREE.MeshStandardMaterial);
         // What people carry stays whole: it is what you came to see.
-        if (kind !== "obj" && kind !== "ground") this.seeThrough.apply(matte);
+        if (kind !== "obj" && kind !== "ground" && !when) this.seeThrough.apply(matte);
         node.material = matte;
         // Drawn last, the ground costs nothing where a tree already hides it.
         if (kind === "ground") node.renderOrder = 1;
@@ -150,11 +179,46 @@ export class World {
     this.scene.add(gltf.scene);
     // Objects move in world space, wherever the scene file nests them.
     for (const node of this.objects.values()) this.scene.attach(node);
+    if (!this.slow) this.addFirelight();
   }
 
-  setOpen(id: string, open: boolean): void {
+  /** One light for each fire and lantern, at its first part. Without shadows: the sun's are enough. */
+  private addFirelight(): void {
+    const lit = new Set<string>();
+    for (const extra of this.extras) {
+      const look = LIGHTS[extra.when as keyof typeof LIGHTS] as (typeof LIGHTS)["lit"] | undefined;
+      if (!look || lit.has(extra.owner)) continue;
+      lit.add(extra.owner);
+      extra.light = new THREE.PointLight(FIRELIGHT, 0, look.reach);
+      this.scene.add(extra.light);
+    }
+  }
+
+  setStatus(id: string, status: FixtureState["status"]): void {
+    this.states.set(id, status);
     const fixture = this.fixtures.get(id);
-    if (fixture) fixture.open = open;
+    if (fixture) fixture.open = status === "open";
+  }
+
+  setCondition(id: string, condition: ObjectState["condition"]): void {
+    this.states.set(id, condition);
+  }
+
+  /** Show what burns or is full, and make flames flicker. */
+  private burn(dt: number): void {
+    this.time += dt;
+    for (const [n, { node, owner, when, light }] of this.extras.entries()) {
+      node.visible = this.states.get(owner) === when;
+      const flicker = Math.sin(this.time * 11 + n * 2.1) * 0.5 + Math.sin(this.time * 17.3 + n * 4.7) * 0.5;
+      if (when === "burning") {
+        node.scale.set(1 - flicker * 0.08, 1 + flicker * 0.22, 1 - flicker * 0.08);
+        node.rotation.y = Math.sin(this.time * 1.7 + n) * 0.6;
+      }
+      if (!light) continue;
+      const { power, height } = LIGHTS[when as keyof typeof LIGHTS];
+      light.intensity = node.visible && node.parent?.visible ? power * (1 + flicker * 0.12) : 0;
+      node.getWorldPosition(light.position).y += height;
+    }
   }
 
   private swing(dt: number): void {
@@ -172,6 +236,7 @@ export class World {
   follow(x: number, z: number, distance: number, dt: number): void {
     this.keepUp(dt);
     this.swing(dt);
+    this.burn(dt);
     this.moveSun(x, z);
     let indoors = false;
     for (const { node, box } of this.roofs) {

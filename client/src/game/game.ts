@@ -21,6 +21,7 @@ import { Avatar } from "./avatar";
 import { type Action, Controls } from "./controls";
 import {
   capital,
+  fireHint,
   lockHint,
   nearestTarget,
   type Offer,
@@ -43,7 +44,7 @@ const NAME_TAG_RANGE = 15;
 /** Things in a container are drawn smaller, so that they fit in and the lid can close. */
 const INSIDE_SCALE = 0.62;
 /** Does not compile when the server's is another one. */
-const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 8;
+const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 9;
 
 interface Remote {
   info: PlayerInfo;
@@ -81,7 +82,7 @@ export class Game {
   private dirty = false;
   private interactRange = 0;
   private manifest: SceneManifest | undefined;
-  /** Names of objects, doors and containers. */
+  /** Names of objects and of whatever stays in place. */
   private readonly names = new Map<string, string>();
   private readonly statuses = new Map<string, FixtureState["status"]>();
   private objects: ObjectState[] = [];
@@ -335,6 +336,27 @@ export class Game {
       case "cannot_use":
         this.hud.toast(`That is of no use on ${thing}.`);
         break;
+      case "lit":
+        this.hud.toast(`You lit ${thing}.`);
+        break;
+      case "lit_carried":
+        this.hud.toast(`You lit ${object}.`);
+        break;
+      case "put_out":
+        this.hud.toast(`You put out ${thing}.`);
+        break;
+      case "filled":
+        this.hud.toast(`You filled ${object}.`);
+        break;
+      case "already_burning": // someone was faster
+        this.hud.toast(`${capital(thing)} is burning already.`);
+        break;
+      case "not_burning":
+        this.hud.toast(`${capital(thing)} is not burning.`);
+        break;
+      case "empty":
+        this.hud.toast(`${capital(object)} is empty.`);
+        break;
       case "opened": // visible on screen, like the next ones
       case "closed":
       case "put_in":
@@ -362,7 +384,7 @@ export class Game {
   private setFixtures(states: FixtureState[]): void {
     for (const { id, status } of states) {
       this.statuses.set(id, status);
-      this.world.setOpen(id, status === "open");
+      this.world.setStatus(id, status);
     }
     const shut = (this.manifest?.fixtures ?? []).filter((f) => this.statuses.get(f.id) !== "open").flatMap((f) => f.cells);
     this.grid?.block(shut);
@@ -494,6 +516,7 @@ export class Game {
       const node = this.world.objects.get(o.id);
       if (!node) continue;
       node.scale.setScalar(o.inside ? INSIDE_SCALE : 1);
+      this.world.setCondition(o.id, o.condition);
       const holder = o.held_by === this.selfId ? this.self : this.remotes.get(o.held_by ?? "")?.avatar;
       if (holder) {
         node.position.set(0.5, 0.8, 0.25);
@@ -511,15 +534,18 @@ export class Game {
     const [x, , z] = this.pos;
     const targets = watching ? [] : [...this.targets()];
     const target = nearestTarget(x, z, targets, this.wanted, carrying);
-    this.offers = offers(x, z, targets, target, carrying);
-    this.hud.setPrompt(promptLines(target, this.offers, carrying));
+    this.offers = offers(x, z, targets, target, carrying, this.wanted);
+    const fire = targets.find((t) => t.kind === "fire");
+    this.hud.setPrompt(promptLines(target, this.offers, carrying, fire && fireHint(fire, this.offers, this.wanted)));
   }
 
   private thing(id: string): Thing {
-    return { id, label: this.names.get(id) ?? id };
+    const role = this.manifest?.objects.find((o) => o.id === id)?.role ?? null;
+    const condition = this.objects.find((o) => o.id === id)?.condition ?? null;
+    return { id, label: this.names.get(id) ?? id, role, condition };
   }
 
-  /** A door or container as a target. */
+  /** Something that stays in place as a target. */
   private fixture(id: string): Target | undefined {
     const found = this.manifest?.fixtures.find((f) => f.id === id);
     if (!found) return undefined;
@@ -529,12 +555,20 @@ export class Game {
       kind: found.kind,
       x: found.position[0],
       z: found.position[2],
-      range: this.interactRange,
+      range: found.radius ?? this.interactRange,
+      task: found.task,
+      litBy: found.kind === "fire" ? this.lighters : [],
       status: this.statuses.get(id) ?? "closed",
       content: content && this.thing(content.id),
       key: found.key ? this.thing(found.key) : undefined,
       forcedBy: found.forced_by ? this.thing(found.forced_by) : undefined,
     };
+  }
+
+  /** What lights a fire: the tinderbox first. */
+  private get lighters(): Thing[] {
+    const objects = this.manifest?.objects ?? [];
+    return (["tinder", "light"] as const).flatMap((role) => objects.filter((o) => o.role === role)).map((o) => this.thing(o.id));
   }
 
   /** Nothing can be done through a wall or a closed door, except with the door itself. */

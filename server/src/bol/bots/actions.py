@@ -96,9 +96,11 @@ class PutIn(Action):
 
 
 class Use(Action):
-    """Walk to something and use the object you carry on it, such as a key on a lock."""
+    """Walk to something and use the object you carry on it: a key on a lock, a tinderbox or a lit
+    lantern on a campfire, a bucket on a waterfall to fill it, a full one on a fire to put it out.
+    """
 
-    target_id: str
+    target_id: str = Field(description="What you use it on, not what you carry")
 
 
 class Wait(Action):

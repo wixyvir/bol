@@ -31,9 +31,9 @@ from bol.game.settings import (
     Tone,
 )
 from bol.game.state import RoundState
-from bol.world.fixtures import FixtureStatus
+from bol.world.fixtures import Condition, FixtureStatus
 
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 
 
 class _Message(BaseModel):
@@ -152,9 +152,9 @@ InteractAction = Literal["take", "give", "find", "open", "close", "put_in", "use
 
 
 class InteractMsg(_Message):
-    """Do something with an object, player, place, door or container in range. ``find`` is for
-    goals that only need you to be there. The client says what it offered to the player, so that a
-    door somebody just opened is not closed by mistake."""
+    """Do something with an object, player, place or fixture in range. ``find`` is for goals that
+    only need you to be there. ``use`` is about what you carry. The client says what it offered to
+    the player, so that a door somebody just opened is not closed by mistake."""
 
     type: Literal["interact"] = "interact"
     action: InteractAction
@@ -240,6 +240,7 @@ class ObjectState(_Message):
     position: Vec3 = Field(description="Where it lies, or was picked up when somebody carries it")
     held_by: str | None = Field(description="Id of the player carrying it")
     inside: str | None = Field(description="Id of the open container it lies in")
+    condition: Condition | None = Field(description="A lantern that is lit, a bucket that is full")
 
 
 class FixtureState(_Message):
@@ -251,7 +252,7 @@ class WelcomeMsg(_Message):
     """Sent once after a successful ``join``."""
 
     type: Literal["welcome"] = "welcome"
-    protocol_version: Literal[8] = PROTOCOL_VERSION
+    protocol_version: Literal[9] = PROTOCOL_VERSION
     room_id: str
     player_id: str
     resume_token: str = Field(
@@ -288,8 +289,8 @@ class SnapshotMsg(_Message):
 
 
 class WorldMsg(_Message):
-    """Doors, containers and objects, sent on joining and on every change. Each player gets their
-    own: only objects they can see or have seen, where they last saw them. Never what is in a
+    """Doors, containers, fires and objects, sent on joining and on every change. Each player gets
+    their own: only objects they can see or have seen, as they last saw them. Never what is in a
     closed container. A client must not show any other object."""
 
     type: Literal["world"] = "world"
@@ -325,6 +326,7 @@ class Standing(_Message):
     rank: int | None = Field(description="1 is the winner; null for players who lost")
     time_s: float | None = Field(description="Seconds from round start to completion")
     goal: str | None = Field(description="What they had to find; null until the round ends")
+    goal_kind: GoalKind | None = Field(description="Null until the round ends")
 
 
 class RoundMsg(_Message):
@@ -342,7 +344,7 @@ class RoundMsg(_Message):
 
 class GoalInfo(_Message):
     kind: GoalKind
-    description: str
+    description: str = Field(description="What to find; for an ``action``, what to do")
     completed: bool
 
 
@@ -378,6 +380,13 @@ InteractionOutcome = Literal[
     "locked",
     "doorway_blocked",
     "cannot_use",
+    "lit",
+    "lit_carried",
+    "put_out",
+    "filled",
+    "already_burning",
+    "not_burning",
+    "empty",
 ]
 
 
@@ -387,7 +396,9 @@ class InteractionMsg(_Message):
     type: Literal["interaction"] = "interaction"
     target_id: str = Field(description="The interact target; for ``received``, the giver")
     outcome: InteractionOutcome
-    object_id: str | None = Field(description="The object that changed hands, if any")
+    object_id: str | None = Field(
+        description="The object that changed hands, or that you carry and that changed, if any"
+    )
 
 
 class ChatMsg(_Message):

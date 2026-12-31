@@ -353,7 +353,7 @@ def test_every_round_starts_fair() -> None:
         in_strongbox.add(inside["fix_strongbox"])
         lying = [o.position for o in room.objects.values() if not o.inside]
         assert len(set(lying)) == 9
-        assert {f.status for f in room.fixtures.values()} == {"closed", "locked"}
+        assert {f.status for f in room.fixtures.values()} == {"closed", "locked", "out", "flowing"}
     assert len(in_strongbox) == 8, "everything else is there sometimes"
 
 
@@ -391,6 +391,18 @@ def test_every_goal_of_every_round_can_be_completed() -> None:
             walk_to(obj.position)
             find("object", obj.id, "take")
             obj.held_by = None
+        for tool, target in {
+            "obj_key": "fix_strongbox",
+            "obj_tinderbox": "fix_campfire",
+            "obj_bucket": "fix_waterfall",
+        }.items():
+            fixture = c.room.fixtures[target]
+            if target == "fix_strongbox":
+                fixture.status = "locked"
+            walk_to(fixture.entity.position, max((fixture.entity.radius or 0) - 0.5, 1.4))
+            c.hold(c.ana, tool)
+            find("action", target, "use")
+            c.room.objects[tool].held_by = None
     for place in scene.places:
         walk_to(place.position, max(place.radius - 0.5, 1.4))
         find("place", place.id, "find")

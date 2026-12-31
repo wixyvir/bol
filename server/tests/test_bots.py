@@ -540,6 +540,9 @@ def test_counter_goals_match_the_goals_and_decoys_fill_up() -> None:
         assert len({g.target_id for g in found.values()}) == 3
 
 
+GUARDING = ("hide_object", "mislead_place", "mislead_player", "guard_action")
+
+
 def test_half_of_the_bots_have_affairs_of_their_own() -> None:
     scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
     names = {f"b{n}": f"B{n}" for n in range(10)} | {"h1": "Ana"}
@@ -549,7 +552,7 @@ def test_half_of_the_bots_have_affairs_of_their_own() -> None:
     for seed in range(20):
         found = assign_counter_goals(bots, goals, names, scene, random.Random(seed))
         kinds = [g.kind for g in found.values()]
-        assert sum(k in ("hide_object", "mislead_place", "mislead_player") for k in kinds) == 5
+        assert sum(k in GUARDING for k in kinds) == 5
         assert any(g.target_id == "obj_owl" for g in found.values())
         hiding += kinds.count("hide_object")
     assert hiding / 20 < 4, "not all about objects"

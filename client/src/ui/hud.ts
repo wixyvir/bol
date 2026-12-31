@@ -2,7 +2,7 @@ import type { ChatMsg, GoalMsg, PlayerInfo, RoundMsg, SettingsMsg, Standing } fr
 import { ChatBox } from "./chat";
 import { BotDebugPanel } from "./debug";
 import { el } from "./dom";
-import { clockText, endReasonText, ordinal } from "./format";
+import { clockText, endReasonText, ordinal, standingText } from "./format";
 import { SuggestedReplies } from "./replies";
 import { messageScreen } from "./screens";
 import { type RoundSettings, SettingsPanel } from "./settings";
@@ -160,6 +160,7 @@ export class Hud {
     const texts = GOAL_TEXTS[this.spoken];
     if (msg.state === "playing") {
       const goal = this.goalMsg?.goal;
+      const [before, after] = goal?.kind === "action" ? [texts.act, texts.done] : [texts.find, texts.found];
       this.roundBody.replaceChildren(
         el("div", { className: "round-top" }, [
           this.timer,
@@ -167,7 +168,7 @@ export class Hud {
         ]),
         goal
           ? el("div", { className: "goal" + (goal.completed ? " done" : "") }, [
-              `${goal.completed ? texts.found : texts.find} `,
+              `${goal.completed ? after : before} `,
               el("strong", { text: goal.description }),
             ])
           : el("div", { className: "goal", text: texts.nothing }),
@@ -264,14 +265,14 @@ function winnerRow(s: Standing): HTMLElement {
   return el("li", {}, [
     el("span", { className: "rank", text: ordinal(s.rank ?? 0) }),
     el("strong", { text: s.name }),
-    el("span", { className: "detail", text: `found ${s.goal ?? "?"} in ${clockText(s.time_s ?? 0)}` }),
+    el("span", { className: "detail", text: standingText(s) }),
   ]);
 }
 
 function loserRow(s: Standing): HTMLElement {
   return el("li", {}, [
     el("strong", { text: s.name }),
-    el("span", { className: "detail", text: `was looking for ${s.goal ?? "?"}` }),
+    el("span", { className: "detail", text: standingText(s) }),
   ]);
 }
 

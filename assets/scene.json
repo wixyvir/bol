@@ -481,7 +481,8 @@
         -13.2
       ],
       "description": "a rusty axe",
-      "tool": true
+      "tool": true,
+      "role": null
     },
     {
       "id": "obj_basket",
@@ -491,7 +492,8 @@
         21.0
       ],
       "description": "a basket of mushrooms",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_blanket",
@@ -501,7 +503,8 @@
         33.2
       ],
       "description": "a patched wool blanket",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_book",
@@ -511,7 +514,8 @@
         -2.4
       ],
       "description": "a red leather book",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_bucket",
@@ -521,7 +525,8 @@
         -23.0
       ],
       "description": "a wooden bucket",
-      "tool": true
+      "tool": true,
+      "role": "vessel"
     },
     {
       "id": "obj_fiddle",
@@ -531,7 +536,8 @@
         15.4
       ],
       "description": "an old fiddle",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_key",
@@ -541,7 +547,8 @@
         -18.0
       ],
       "description": "a heavy iron key",
-      "tool": true
+      "tool": true,
+      "role": null
     },
     {
       "id": "obj_lantern",
@@ -551,7 +558,8 @@
         -36.0
       ],
       "description": "a dented brass lantern",
-      "tool": false
+      "tool": false,
+      "role": "light"
     },
     {
       "id": "obj_mug",
@@ -561,7 +569,8 @@
         -0.6
       ],
       "description": "a chipped blue mug",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_owl",
@@ -571,7 +580,8 @@
         30.2
       ],
       "description": "a carved wooden owl",
-      "tool": false
+      "tool": false,
+      "role": null
     },
     {
       "id": "obj_tinderbox",
@@ -581,7 +591,8 @@
         7.6
       ],
       "description": "a tin tinderbox",
-      "tool": true
+      "tool": true,
+      "role": "tinder"
     },
     {
       "id": "obj_watch",
@@ -591,7 +602,8 @@
         -13.6
       ],
       "description": "a stopped pocket watch",
-      "tool": false
+      "tool": false,
+      "role": null
     }
   ],
   "spots": [
@@ -866,6 +878,8 @@
       ],
       "description": "the rain barrel",
       "kind": "container",
+      "radius": null,
+      "task": "",
       "cells": [],
       "key": null,
       "forced_by": null
@@ -879,6 +893,8 @@
       ],
       "description": "the cabin door",
       "kind": "door",
+      "radius": null,
+      "task": "",
       "cells": [
         [
           44,
@@ -897,6 +913,21 @@
       "forced_by": null
     },
     {
+      "id": "fix_campfire",
+      "position": [
+        0.0,
+        0.0,
+        4.0
+      ],
+      "description": "the campfire",
+      "kind": "fire",
+      "radius": null,
+      "task": "Light the campfire",
+      "cells": [],
+      "key": null,
+      "forced_by": null
+    },
+    {
       "id": "fix_cupboard",
       "position": [
         -13.75,
@@ -905,6 +936,8 @@
       ],
       "description": "the kitchen cupboard",
       "kind": "container",
+      "radius": null,
+      "task": "",
       "cells": [],
       "key": null,
       "forced_by": null
@@ -918,6 +951,8 @@
       ],
       "description": "the fishing chest",
       "kind": "container",
+      "radius": null,
+      "task": "",
       "cells": [],
       "key": null,
       "forced_by": null
@@ -931,6 +966,8 @@
       ],
       "description": "the storeroom door",
       "kind": "door",
+      "radius": null,
+      "task": "",
       "cells": [
         [
           38,
@@ -957,9 +994,26 @@
       ],
       "description": "the iron strongbox",
       "kind": "container",
+      "radius": null,
+      "task": "See what is in the iron strongbox",
       "cells": [],
       "key": "obj_key",
       "forced_by": "obj_axe"
+    },
+    {
+      "id": "fix_waterfall",
+      "position": [
+        22.0,
+        0.0,
+        -26.5
+      ],
+      "description": "the waterfall",
+      "kind": "water",
+      "radius": 7.0,
+      "task": "Fill the wooden bucket at the waterfall",
+      "cells": [],
+      "key": null,
+      "forced_by": null
     }
   ],
   "places": [

@@ -14,12 +14,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 from bol.game.goals import Goal
-from bol.world.scene import SceneManifest
+from bol.world.scene import Role, SceneManifest
 
 CounterGoalKind = Literal[
     "hide_object",
     "mislead_place",
     "mislead_player",
+    "guard_action",
     "avoid_strangers",
     "gossip",
     "collector",
@@ -36,7 +37,39 @@ class CounterGoal:
     """Told to the bot, in the second person."""
 
 
-def _counter(goal: Goal) -> CounterGoal:
+def _guard_action(goal: Goal, scene: SceneManifest) -> CounterGoal:
+    fixture = next(f for f in scene.fixtures if f.id == goal.target_id)
+    what = f"{fixture.description or fixture.id} ({fixture.id})"
+
+    def named(*ids: str | None) -> str:
+        found = [o for o in scene.objects if o.id in ids]
+        return " and ".join(f"{o.description or o.id} ({o.id})" for o in found)
+
+    def with_role(role: Role) -> str:
+        return named(*(o.id for o in scene.objects if o.role == role))
+
+    match fixture.kind:
+        case "fire":
+            text = (
+                f"You do not want a fire here tonight: {what} must stay out. Keep "
+                f"{with_role('tinder')} out of people's hands, talk them out of it, and if it "
+                f"burns all the same, put it out with {with_role('vessel')}, full of water."
+            )
+        case "water":
+            text = (
+                f"You do not want anybody to carry water away from {what}. Keep "
+                f"{with_role('vessel')} out of people's hands, or give them something else to do."
+            )
+        case _:
+            text = (
+                f"Nobody should look into {what}. Keep what opens it out of people's hands, "
+                f"{named(fixture.key, fixture.forced_by)}, or lead them away from it. If it is "
+                "open, close it."
+            )
+    return CounterGoal("guard_action", goal.target_id, f"{text} Never say that you mind.")
+
+
+def _counter(goal: Goal, scene: SceneManifest) -> CounterGoal:
     what = goal.description
     match goal.kind:
         case "object":
@@ -62,6 +95,8 @@ def _counter(goal: Goal) -> CounterGoal:
                 f"You owe {what} ({goal.target_id}) a favour. If anyone asks where {what} is, "
                 "make sure that they do not find out from you.",
             )
+        case "action":
+            return _guard_action(goal, scene)
 
 
 def _avoid_strangers(bot_id: str) -> CounterGoal:
@@ -140,6 +175,7 @@ def assign_counter_goals(
         [Goal("object", o.id, o.description or o.id) for o in scene.objects],
         [Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal],
         [Goal("player", i, n) for i, n in names.items() if i not in bot_ids],
+        [Goal("action", f.id, f.task) for f in scene.fixtures if f.task],
     ]
     rng.shuffle(free)
     rng.shuffle(real)
@@ -147,7 +183,7 @@ def assign_counter_goals(
     wanted = real + _decoys(kinds, targets, rng)
     wanted = wanted[:guards]
     for bot_id, goal in zip(free, wanted, strict=False):
-        assigned[bot_id] = _counter(goal)
+        assigned[bot_id] = _counter(goal, scene)
     affairs = rng.sample(_OWN_AFFAIRS, len(_OWN_AFFAIRS))
     for bot_id, affair in zip(free[len(wanted) :], itertools.cycle(affairs), strict=False):
         assigned[bot_id] = affair(bot_id)

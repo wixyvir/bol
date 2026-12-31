@@ -317,7 +317,9 @@ class Bot:
 
     def _look(self, now: float) -> None:
         for seen in self._senses.look():
-            mine = self._goal is not None and seen.object_id == self._goal.target_id
+            mine = self._goal is not None and (
+                self._goal.target_id in (seen.object_id, seen.fixture_id)
+            )
             if seen.human_id is not None:
                 if now < self._greeted.get(seen.human_id, 0.0):
                     continue
@@ -634,13 +636,13 @@ class Bot:
             case actions.Give(player_id=target):
                 return Give(self._target(target, self._senses.players))
             case actions.Open(target_id=target):
-                return Open(self._target(target, self._senses.fixtures))
+                return Open(self._target(target, self._fixtures("door", "container")))
             case actions.Close(target_id=target):
-                return Close(self._target(target, self._senses.fixtures))
+                return Close(self._target(target, self._fixtures("door", "container")))
             case actions.PutIn(container_id=target):
-                return PutIn(self._target(target, self._containers()))
+                return PutIn(self._target(target, self._fixtures("container")))
             case actions.Use(target_id=target):
-                return Use(self._target(target, self._senses.fixtures))
+                return Use(self._target(target, self._senses.fixtures | self._senses.objects))
             case actions.Drop():
                 return Drop()
             case actions.Wait(seconds=seconds):
@@ -648,8 +650,8 @@ class Bot:
             case _:
                 raise actions.InvalidActionError(f"cannot do {type(action).__name__}")
 
-    def _containers(self) -> dict[str, object]:
-        return {f.id: f for f in self._room.scene.fixtures if f.kind == "container"}
+    def _fixtures(self, *kinds: str) -> dict[str, object]:
+        return {f.id: f for f in self._room.scene.fixtures if f.kind in kinds}
 
     def _target(self, reference: str, among: Mapping[str, object] | None = None) -> str:
         found = self._senses.resolve(reference, among)
