@@ -101,8 +101,8 @@ If bots are too hasty or too slow for your group, `BOL_BOT_PACE` stretches their
 as calm, 0.5 twice as lively.
 
 To tune bots, `BOL_BOT_DEBUG=true` shows what each one hides, plans and thinks on every player's
-screen, and `LLM_LOG_PATH=bots.sqlite` records every prompt, answer, latency and token count. The
-log contains what players say near bots, so tell them, and delete it when you are done: nothing
+screen, and `LLM_LOG_PATH=bots.sqlite` records every prompt, answer, latency and token count, and the
+model. The log contains what players say near bots, so tell them, and delete it when you are done: nothing
 expires on its own. Only the account running the server can read it. After a playtest,
 `uv run --project server python tools/report_calls.py bots.sqlite` sums it up. Prompts, moods and
 inspirations are in `server/src/bol/bots/prompts/`, the written stand-in characters in
