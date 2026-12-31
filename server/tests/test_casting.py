@@ -292,6 +292,22 @@ async def test_mutual_ties_over_different_matters_are_both_told() -> None:
     }
 
 
+async def test_other_sides_given_to_the_one_who_hears_them_are_told() -> None:
+    s = Stage(bots=3)
+    s.llm.cast = cast_call(
+        character(1, "Al", tie="You owe Bo a boat.", tie_other_side="Cy envies your hat."),
+        character(2, "Bo", tie="You miss Cy.", tie_other_side="Al owes you a boat."),
+        character(3, "Cy", tie="You envy Al for a hat.", tie_other_side="Bo misses you."),
+    )
+    await s.start()
+    ties = {b.personality.name: b.personality.tie for b in s.bots}
+    assert ties == {
+        "Al": "You owe Bo a boat. Cy envies your hat.",
+        "Bo": "You miss Cy. Al owes you a boat.",
+        "Cy": "You envy Al for a hat. Bo misses you.",
+    }
+
+
 async def test_stories_are_about_things_that_exist() -> None:
     s = Stage()
     await s.start()
