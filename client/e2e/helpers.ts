@@ -75,6 +75,15 @@ export class Player {
     return (this.world?.objects ?? []).filter((o) => o.inside === null && o.held_by === null).map((o) => o.id);
   }
 
+  /** The object that makes for the shortest walk from here to a door or container. */
+  objectOnTheWayTo(fixtureId: string): string {
+    const end = this.fixtureAt(fixtureId);
+    const way = (id: string) => distance(this.position(), this.objectAt(id)) + distance(this.objectAt(id), end);
+    const [first] = this.knownObjects().sort((a, b) => way(a) - way(b));
+    if (!first) throw new Error("no object in sight");
+    return first;
+  }
+
   /** Whether the server tells this player anything about an object. */
   knows(id: string): boolean {
     return this.world?.objects.some((o) => o.id === id) ?? false;
@@ -110,9 +119,11 @@ export class Player {
   /** Walk with the real keys along a path on the walkable grid, until ``range`` from the goal. */
   async walkTo(goal: Point, range: number): Promise<void> {
     const held = new Set<string>();
-    const deadline = Date.now() + 90_000;
+    // A long way takes minutes at a few frames per second: only standing still means stuck.
+    let [last, since] = [this.position(), Date.now()];
     while (!isAt(this.position(), goal, range)) {
-      if (Date.now() > deadline) throw new Error(`stuck at ${this.position()} on the way to ${goal}`);
+      if (distance(this.position(), last) > 0.5) [last, since] = [this.position(), Date.now()];
+      if (Date.now() - since > 20_000) throw new Error(`stuck at ${last} on the way to ${goal}`);
       // Plan again from where we are: software rendering runs at a few frames per second, so
       // steps are long and overshoot any fixed list of waypoints.
       const here = this.position();
@@ -149,9 +160,13 @@ export class Player {
 
   /** Walk up to a door or container. */
   async walkToFixture(id: string): Promise<void> {
+    await this.walkTo(this.fixtureAt(id), 1.4);
+  }
+
+  private fixtureAt(id: string): Point {
     const found = scene.fixtures.find((f) => f.id === id);
     if (!found) throw new Error(`no ${id} in the scene`);
-    await this.walkTo(at(found.position), 1.4);
+    return at(found.position);
   }
 
   /** Read the goal card, walk to the target and press E. */

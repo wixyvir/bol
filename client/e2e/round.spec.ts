@@ -97,7 +97,7 @@ test("things are put away in a cupboard, and nobody is told what is in there", a
   test.setTimeout(240_000);
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
   const ana = await Player.join(browser, path, "Ana");
-  const id = ana.knownObjects()[0]!;
+  const id = ana.objectOnTheWayTo("fix_cupboard");
   const what = nameOf(id);
   const prompt = ana.page.locator(".prompt");
   await ana.walkTo(ana.objectAt(id), 1);
