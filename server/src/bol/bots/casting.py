@@ -221,8 +221,9 @@ def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> li
     ties: list[list[str]] = [[] for _ in everyone]
     told: list[list[str]] = [[] for _ in everyone]
 
-    def tell(n: int, side: str) -> None:
-        known = side in told[n] or _same_matter(side, everyone[n].tie)
+    def tell(n: int, about: Personality, side: str) -> None:
+        own = everyone[n].tie
+        known = side in told[n] or (mentions(own, about.name) and _same_matter(side, own))
         if not known and len(told[n]) < MAX_TIES_TOLD:
             told[n].append(side)
 
@@ -233,11 +234,11 @@ def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> li
         if other is not None:
             ties[n].append(p.tie)
             if mentions(side, p.name):
-                tell(other, side)
-        if not mentions(side, p.name) and any(
-            mentions(side, o.name) and mentions(o.tie, p.name) for _, o in others
-        ):
-            tell(n, side)
+                tell(other, p, side)
+        if not mentions(side, p.name):
+            tied = (o for _, o in others if mentions(side, o.name) and mentions(o.tie, p.name))
+            if (source := next(tied, None)) is not None:
+                tell(n, source, side)
     return [
         p.model_copy(update={"tie": " ".join(own + heard)})
         for p, own, heard in zip(everyone, ties, told, strict=True)
