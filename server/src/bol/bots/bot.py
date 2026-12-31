@@ -57,6 +57,7 @@ MAX_ANSWERING = 2
 """How many bots consider answering a line that is for nobody in particular."""
 MAX_SAYS = 2
 MAX_SAY_CHARS = 200
+"""Longer lines are cut. Bots are asked for about half of it."""
 MAX_REPLIES = 3
 MAX_REPLY_CHARS = 60
 OWN_LINES = 8
