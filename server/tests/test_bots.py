@@ -1062,14 +1062,17 @@ async def test_pace_stretches_pauses() -> None:
         (["Blueberry jam, Ana?", "Blueberry, yes!"], ""),  # too early to tell
         (["Blueberry jam?", "Blueberry!", "The road is long.", "No blueberry left."], "blueberry"),
         (["Hello, Barnaby.", "Barnaby!", "Is Barnaby here?", "Oh, Barnaby."], ""),  # a name
+        (["I am {bot}.", "{bot}!", "Ask {bot}.", "Yes, {bot}."], ""),  # its own
+        (["Not with you.", "With you?", "Come with me.", "With whom?"], ""),  # too short
     ],
 )
 async def test_a_bot_is_told_which_words_wear_out(lines: list[str], worn: str) -> None:
     s = Stage()
     await s.start()
     s.room.join("Barnaby", FakeOutbox())
+    s.bot.name = "Bartholomew"
     s.put(s.bot, 1.5, 3.5)
-    s.bots[0]._own_lines.extend(lines)  # pyright: ignore[reportPrivateUsage]
+    s.bots[0]._own_lines.extend(line.format(bot="Bartholomew") for line in lines)  # pyright: ignore[reportPrivateUsage]
     s.room.say(s.ana.id, "hi", None)
     await s.run(1)
     prompt = s.llm.requests[-1].user

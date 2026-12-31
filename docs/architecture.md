@@ -186,7 +186,7 @@ answer that still runs out is logged as cut short.
 The call is given the names of the objects in the scene: what the story or a tie is about must be
 one of them, or players search for things that do not exist. In the same spirit, bots are told not
 to ask for work that nobody can do here. A bot is reminded of its last lines, and told which words
-came back in most of them.
+of six letters or more, names aside, came back in most of them.
 
 ## Client and scene pipeline
 

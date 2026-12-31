@@ -66,7 +66,8 @@ SAME_LINE = 0.8
 """Two lines at least this similar (0 to 1) are the same line."""
 WORN_LETTERS = 6
 WORN_LINES = 3
-"""A word this long, in this many of its last lines and in half of them, has become a tic."""
+"""A word this long, in this many of its last lines and in half of them, has become a tic.
+Shorter ones are mostly grammar, such as "vous" or "avec", which no bot can do without."""
 MAX_EVENTS = 8
 """Events one thought is told about; older ones are still in the bot's memory."""
 
@@ -487,6 +488,7 @@ class Bot:
         must not offer some in every sentence."""
         senses = self._senses
         names = " ".join(map(senses.name_of, [*senses.players, *senses.objects, *senses.places]))
+        names += f" {self.player.name}"
         known = set(_words(names))
         often = Counter(w for line in self._own_lines for w in set(_words(line)) - known)
         least = max(WORN_LINES, len(self._own_lines) / 2)
