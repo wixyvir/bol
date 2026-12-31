@@ -267,6 +267,42 @@ async def test_both_ends_of_a_tie_know_about_it() -> None:
     assert ties == {"Al": "You owe Bo a boat.", "Bo": "Al owes you a boat.", "Cy": "You envy Al."}
 
 
+async def test_a_mutual_tie_is_told_once() -> None:
+    s = Stage(bots=2)
+    s.llm.cast = cast_call(
+        character(1, "Al", tie="You owe Bo a boat.", tie_other_side="Al owes you a boat."),
+        character(2, "Bo", tie="Al owes you a boat.", tie_other_side="You owe Bo a boat."),
+    )
+    await s.start()
+    ties = {b.personality.name: b.personality.tie for b in s.bots}
+    assert ties == {"Al": "You owe Bo a boat.", "Bo": "Al owes you a boat."}
+
+
+async def test_mutual_ties_over_different_matters_are_both_told() -> None:
+    s = Stage(bots=2)
+    s.llm.cast = cast_call(
+        character(1, "Al", tie="You owe Bo a boat.", tie_other_side="Al owes you a boat."),
+        character(2, "Bo", tie="You suspect Al of theft.", tie_other_side="Bo calls you a thief."),
+    )
+    await s.start()
+    ties = {b.personality.name: b.personality.tie for b in s.bots}
+    assert ties == {
+        "Al": "You owe Bo a boat. Bo calls you a thief.",
+        "Bo": "You suspect Al of theft. Al owes you a boat.",
+    }
+
+
+async def test_stories_are_about_things_that_exist() -> None:
+    s = Stage()
+    await s.start()
+    prompt = s.llm.castings[-1].system
+    listed = prompt.split("find and carry here: ")[1].split(".\n")[0]
+    objects = s.room.scene.objects
+    assert objects and listed == "; ".join(o.description or o.id for o in objects)
+    nothing = (await invent(None))[2].castings[0].system
+    assert "find and carry" not in nothing and "nothing to find or carry" in nothing
+
+
 async def test_nobody_is_told_about_too_many_ties() -> None:
     s = Stage(bots=4)
     fans = [

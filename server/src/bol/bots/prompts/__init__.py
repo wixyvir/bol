@@ -115,6 +115,21 @@ def system_prompt(
     )
 
 
+def _real_things(things: Collection[str]) -> str:
+    if not things:
+        return (
+            "\nThere is nothing to find or carry here. Nobody in the story, a tie or a motive\n"
+            "looks for an object, owes one or wants one back.\n"
+        )
+    return (
+        f"\nThe only things people can find and carry here: {'; '.join(things)}.\n"
+        "Whatever is lost, owed, lent, stolen or looked for in the story, a tie or a motive is\n"
+        "one of them, if need be with a part to play: a book may be the register of a court.\n"
+        "Prefer one that no secret aim names. Anything else is gone for good, and nobody looks\n"
+        "for it.\n"
+    )
+
+
 def casting_prompt(
     scene: str,
     theme: RoomTheme,
@@ -122,9 +137,11 @@ def casting_prompt(
     inspirations: Sequence[str] = (),
     avoid: Collection[str] = (),
     earlier_stories: Collection[str] = (),
+    things: Collection[str] = (),
 ) -> str:
     """Asks for a story and its cast. The context decides what the story is about; without one,
-    ``inspirations`` do. ``avoid`` and ``earlier_stories`` come from earlier rounds."""
+    ``inspirations`` do. ``avoid`` and ``earlier_stories`` come from earlier rounds. ``things``
+    are the objects that exist: players would search in vain for any other."""
     if theme.context:
         source = (
             "The host of this game wrote this. It is the subject, and everything you invent must\n"
@@ -140,6 +157,7 @@ def casting_prompt(
         source=source,
         setting="names the setting given above" if theme.context else "names the place you invent",
         scene=scene,
+        things=_real_things(things),
         language=_LANGUAGES[theme.language],
         mood=mood(tones) or "Whatever suits the story.",
         earlier_stories="These were told in earlier games. Find another angle or another day:\n"

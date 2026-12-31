@@ -165,7 +165,7 @@ shared story that every bot knows: what this place is, one concrete event that l
 is at stake, what divides people. It grows
 out of the room's Context, or out of random words when there is none; the scene is only its stage
 and the moods its tone. Each character then gets a part in it and a tie to another one, and
-both are told their side of it. The server
+both are told their side of it, once. The server
 draws each bot's honesty, except for ideas from the host, which decide it themselves, and lists the room's earlier stories and characters as ones to avoid,
 because a model left alone keeps writing the same few. A character that fails validation or has a player's name is
 replaced by a hand-written one; if the whole call fails or takes over 120 s, waiting for a free slot included, the round starts with a
@@ -182,6 +182,11 @@ as before, and answers to players are not slowed down.
 The model reasons before it writes the cast, sometimes at length, and reasoning counts towards the
 token limit. That limit is therefore far above what a cast needs, and the timeout bounds the wait. An
 answer that still runs out is logged as cut short.
+
+The call is given the names of the objects in the scene: what the story or a tie is about must be
+one of them, or players search for things that do not exist. In the same spirit, bots are told not
+to ask for work that nobody can do here. A bot is reminded of its last lines, and told which words
+of six letters or more, names aside, came back in most of them.
 
 ## Client and scene pipeline
 

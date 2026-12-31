@@ -102,7 +102,7 @@ def _bot_service(settings: Settings, scene: SceneManifest, llm: LLM | None) -> B
             settings.bot_count,
             config.model,
         )
-    call_log = CallLog(Path(config.log_path)) if config.log_path else None
+    call_log = CallLog(Path(config.log_path), config.model) if config.log_path else None
     description = settings.assets_dir / "scene.md"
     return BotService(
         LLMScheduler(llm, config.max_parallel, config.deadline_s, call_log),

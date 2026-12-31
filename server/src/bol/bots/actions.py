@@ -27,7 +27,7 @@ class Say(Action):
     """Say something out loud. Everyone nearby hears it."""
 
     text: str = Field(
-        min_length=1, description="One or two short sentences, 200 characters at most"
+        min_length=1, description="One short sentence, two at most, about 100 characters"
     )
     to: str | None = Field(default=None, description="Id of the player you are talking to, if any")
     replies: list[str] = Field(

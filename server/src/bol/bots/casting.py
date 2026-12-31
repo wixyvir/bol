@@ -9,6 +9,7 @@ import random
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any, Literal, cast, get_args
 
 from pydantic import (
@@ -41,6 +42,9 @@ MAX_SETTING_CHARS = 300
 MAX_STORY_CHARS = 1000
 MAX_TIES_TOLD = 2
 """How many characters may have a tie to the same one, who hears about each of them."""
+SAME_MATTER = 0.6
+"""How alike two sentences are when they tell the same tie. In logged casts, repeated ones were
+above 0.7 and those with something of their own below 0.5."""
 INSPIRATIONS = 3
 PRIORITY = 0
 """As urgent as an answer to a human: a whole room is waiting."""
@@ -161,12 +165,20 @@ async def invent_cast(
     timeout_s: float = 120.0,
     tags: Mapping[str, str] | None = None,
     players: Collection[str] = (),
+    things: Collection[str] = (),
 ) -> Cast:
-    """A character for each secret. ``avoid`` lists earlier characters, as "name, role", and
-    ``players`` the names of the humans, which no character may take."""
+    """A character for each secret. ``avoid`` lists earlier characters, as "name, role",
+    ``players`` the names of the humans, which no character may take, and ``things`` the objects
+    the story can be about."""
     request = LLMRequest(
         system=casting_prompt(
-            scene, theme, settings.tones, rng.sample(sparks(), INSPIRATIONS), avoid, earlier_stories
+            scene,
+            theme,
+            settings.tones,
+            rng.sample(sparks(), INSPIRATIONS),
+            avoid,
+            earlier_stories,
+            things,
         ),
         user=_brief(secrets, settings.characters, rng),
         tools=(TOOL,),
@@ -201,7 +213,8 @@ async def invent_cast(
 
 def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> list[Personality]:
     """Tell both ends of every tie about it. One to someone who did not make it into the cast is
-    forgotten."""
+    forgotten. When two characters are tied to each other over the same matter, each already has
+    their side of it, and is not told twice."""
     ties: list[list[str]] = [[] for _ in everyone]
     told: list[list[str]] = [[] for _ in everyone]
     for n, p in enumerate(everyone):
@@ -212,12 +225,17 @@ def _tied(everyone: Sequence[Personality], other_sides: Mapping[int, str]) -> li
             continue
         ties[n].append(p.tie)
         side = other_sides.get(n, "")
-        if mentions(side, p.name) and len(told[other]) < MAX_TIES_TOLD:
+        known = _same_matter(side, everyone[other].tie)
+        if mentions(side, p.name) and not known and len(told[other]) < MAX_TIES_TOLD:
             told[other].append(side)
     return [
         p.model_copy(update={"tie": " ".join(own + heard)})
         for p, own, heard in zip(everyone, ties, told, strict=True)
     ]
+
+
+def _same_matter(a: str, b: str) -> bool:
+    return SequenceMatcher(None, a.casefold(), b.casefold()).ratio() >= SAME_MATTER
 
 
 def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Random) -> str:

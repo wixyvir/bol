@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     user_prompt TEXT NOT NULL,
     reply_text TEXT,
     reasoning TEXT,
-    tool_calls TEXT                -- JSON list of {name, arguments}
+    tool_calls TEXT,               -- JSON list of {name, arguments}
+    model TEXT                     -- as configured; empty in logs from before it was recorded
 )
 """
 
@@ -39,7 +40,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
 class CallLog:
     """Writes from one background thread, so a slow disk never delays the game loop."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, model: str = "") -> None:
+        self._model = model
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llm-log")
         self._db = self._writer.submit(self._open, path).result()  # fail at startup, not later
 
@@ -50,6 +52,8 @@ class CallLog:
         os.chmod(path, 0o600)  # a file from before may be readable by others
         db = sqlite3.connect(path)
         db.execute(_SCHEMA)
+        if "model" not in {column[1] for column in db.execute("PRAGMA table_info(llm_calls)")}:
+            db.execute("ALTER TABLE llm_calls ADD COLUMN model TEXT")
         db.commit()
         return db
 
@@ -75,6 +79,7 @@ class CallLog:
             reply and reply.text,
             reply and reply.reasoning,
             json.dumps(calls, ensure_ascii=False) if calls is not None else None,
+            self._model or None,
         )
         self._writer.submit(self._insert, row)
 
@@ -85,7 +90,7 @@ class CallLog:
                 self._db.execute(
                     "INSERT INTO llm_calls (at, round_id, bot, trigger, status, latency_s,"
                     " prompt_tokens, completion_tokens, system_prompt, user_prompt, reply_text,"
-                    f" reasoning, tool_calls) VALUES ({marks})",
+                    f" reasoning, tool_calls, model) VALUES ({marks})",
                     row,
                 )
         except sqlite3.Error:

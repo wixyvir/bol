@@ -15,7 +15,7 @@
     "traits": ["talkative", "charming", "greedy", "loves a trade more than its outcome"],
     "honesty": "deceitful",
     "voice": "male",
-    "speaking_style": "Fast, flattering sales patter. Calls everyone 'my friend' and always proposes a deal."
+    "speaking_style": "Fast, flattering sales patter in short bursts, one question after the other."
   },
   {
     "name": "Ines",
@@ -33,7 +33,7 @@
     "traits": ["theatrical", "mischievous", "vain", "enjoys being caught almost as much as fooling you"],
     "honesty": "deceitful",
     "voice": "male",
-    "speaking_style": "Grand announcements, dramatic pauses, the occasional 'or is it?'."
+    "speaking_style": "Grand announcements and dramatic pauses. Makes small things sound enormous."
   },
   {
     "name": "Pip",
@@ -50,7 +50,7 @@
     "traits": ["quiet", "kind", "stubborn", "feels guilty after every lie"],
     "honesty": "honest",
     "voice": "male",
-    "speaking_style": "Very few words. Dry humour. Apologises for speaking."
+    "speaking_style": "Very few words, often half a sentence. Dry humour."
   },
   {
     "name": "Halvard",
@@ -95,7 +95,7 @@
     "traits": ["grumpy", "sharp-eyed", "fond of bargains", "secretly lonely"],
     "honesty": "deceitful",
     "voice": "male",
-    "speaking_style": "Gruff muttering in short bursts. Names a price for everything, even the time of day."
+    "speaking_style": "Gruff muttering in short bursts. Leaves out every word that can be spared."
   },
   {
     "name": "Celeste",

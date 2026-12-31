@@ -24,9 +24,11 @@ def report(path: Path) -> list[str]:
     if not path.is_file():
         raise SystemExit(f"no call log at {path}")
     with sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True) as db:
+        columns = {column[1] for column in db.execute("PRAGMA table_info(llm_calls)")}
+        model = "model" if "model" in columns else "NULL"  # older logs do not say
         rows = db.execute(
-            "SELECT round_id, trigger, status, latency_s, prompt_tokens, completion_tokens, at"
-            " FROM llm_calls ORDER BY at"
+            "SELECT round_id, trigger, status, latency_s, prompt_tokens, completion_tokens, at,"
+            f" {model} FROM llm_calls ORDER BY at"
         ).fetchall()
     rounds: dict[str, list[tuple[object, ...]]] = defaultdict(list)
     for round_id, *call in rows:
@@ -35,8 +37,10 @@ def report(path: Path) -> list[str]:
     for round_id, calls in rounds.items():
         minutes = max((float(str(calls[-1][5])) - float(str(calls[0][5]))) / 60, 1 / 60)
         tokens = [sum(int(str(c[n] or 0)) for c in calls) for n in (3, 4)]
+        used = sorted({str(c[6]) for c in calls if c[6]})
+        models = f" ({', '.join(used)})" if used else ""
         lines += [
-            f"Round {round_id}: {len(calls)} calls in {minutes:.1f} min, "
+            f"Round {round_id}{models}: {len(calls)} calls in {minutes:.1f} min, "
             f"{tokens[0]} tokens in, {tokens[1]} out",
             f"  {'why':<12}{'calls':>6}{'ok':>6}{'cancelled':>11}{'failed':>8}{'p50':>8}{'p95':>8}",
         ]

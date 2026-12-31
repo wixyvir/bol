@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import random
-from collections import deque
+import re
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -56,12 +57,17 @@ MAX_ANSWERING = 2
 """How many bots consider answering a line that is for nobody in particular."""
 MAX_SAYS = 2
 MAX_SAY_CHARS = 200
+"""Longer lines are cut. Bots are asked for about half of it."""
 MAX_REPLIES = 3
 MAX_REPLY_CHARS = 60
 OWN_LINES = 8
 """How many of its last lines a bot is reminded of, so as not to repeat itself."""
 SAME_LINE = 0.8
 """Two lines at least this similar (0 to 1) are the same line."""
+WORN_LETTERS = 6
+WORN_LINES = 3
+"""A word this long, in this many of its last lines and in half of them, has become a tic.
+Shorter ones are mostly grammar, such as "vous" or "avec", which no bot can do without."""
 MAX_EVENTS = 8
 """Events one thought is told about; older ones are still in the bot's memory."""
 
@@ -469,10 +475,24 @@ class Bot:
         if not self._own_lines:
             return []
         lines = "\n".join(f'- "{line}"' for line in self._own_lines)
-        return [
+        text = (
             f"# Your last lines\n{lines}\nPeople heard these. Do not make the same point again, "
             "and use none of these phrases: move on to something else."
-        ]
+        )
+        if worn := self._worn_words():
+            text += f" You keep saying the same words, leave them out now: {', '.join(worn)}."
+        return [text]
+
+    def _worn_words(self) -> list[str]:
+        """Words that come back in most of its lines, other than names: a character who sells jam
+        must not offer some in every sentence."""
+        senses = self._senses
+        names = " ".join(map(senses.name_of, [*senses.players, *senses.objects, *senses.places]))
+        names += f" {self.player.name}"
+        known = set(_words(names))
+        often = Counter(w for line in self._own_lines for w in set(_words(line)) - known)
+        least = max(WORN_LINES, len(self._own_lines) / 2)
+        return sorted(w for w, count in often.items() if count >= least)
 
     def _is_old_news(self, text: str) -> bool:
         return any(
@@ -629,6 +649,10 @@ def _middle(room: Room) -> tuple[float, float]:
 
 def _gap(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
     return ((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"\w+", text.casefold()) if len(w) >= WORN_LETTERS]
 
 
 def _check_summary(reply: LLMReply) -> None:

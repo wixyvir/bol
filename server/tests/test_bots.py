@@ -1054,3 +1054,27 @@ async def test_pace_stretches_pauses() -> None:
         return s.clock.now - start
 
     assert await second_line_after(2) == pytest.approx(2 * await second_line_after(1), abs=0.3)
+
+
+@pytest.mark.parametrize(
+    ("lines", "worn"),
+    [
+        (["Blueberry jam, Ana?", "Blueberry, yes!"], ""),  # too early to tell
+        (["Blueberry jam?", "Blueberry!", "The road is long.", "No blueberry left."], "blueberry"),
+        (["Hello, Barnaby.", "Barnaby!", "Is Barnaby here?", "Oh, Barnaby."], ""),  # a name
+        (["I am {bot}.", "{bot}!", "Ask {bot}.", "Yes, {bot}."], ""),  # its own
+        (["Not with you.", "With you?", "Come with me.", "With whom?"], ""),  # too short
+    ],
+)
+async def test_a_bot_is_told_which_words_wear_out(lines: list[str], worn: str) -> None:
+    s = Stage()
+    await s.start()
+    s.room.join("Barnaby", FakeOutbox())
+    s.bot.name = "Bartholomew"
+    s.put(s.bot, 1.5, 3.5)
+    s.bots[0]._own_lines.extend(line.format(bot="Bartholomew") for line in lines)  # pyright: ignore[reportPrivateUsage]
+    s.room.say(s.ana.id, "hi", None)
+    await s.run(1)
+    prompt = s.llm.requests[-1].user
+    assert ("leave them out now: " in prompt) == bool(worn)
+    assert f"leave them out now: {worn}.\n" in prompt or not worn

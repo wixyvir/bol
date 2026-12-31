@@ -3,7 +3,7 @@ from where they were last seen, so a hidden object is hidden from bots too. Wall
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from bol.game.room import Player, Room
@@ -111,6 +111,11 @@ class Senses:
         self.objects[object_id] = Sighting(where, visible=True)
 
     # ------------------------------------------------------------------ lookups
+
+    @property
+    def places(self) -> Iterable[str]:
+        """Ids of the places."""
+        return self._places.keys()
 
     def _sees(self, point: tuple[float, float]) -> bool:
         me = _flat(self._bot.position)
