@@ -343,6 +343,28 @@
       "title": "ErrorMsg",
       "type": "object"
     },
+    "FixtureState": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "closed",
+            "locked"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "title": "FixtureState",
+      "type": "object"
+    },
     "GoalInfo": {
       "additionalProperties": false,
       "properties": {
@@ -408,11 +430,23 @@
     },
     "InteractMsg": {
       "additionalProperties": false,
-      "description": "Use the one interact action on an object, player or place in range.",
+      "description": "Do something with an object, player, place, door or container in range. ``find`` is for\ngoals that only need you to be there. The client says what it offered to the player, so that a\ndoor somebody just opened is not closed by mistake.",
       "properties": {
         "type": {
           "const": "interact",
           "default": "interact",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "take",
+            "give",
+            "find",
+            "open",
+            "close",
+            "put_in",
+            "use"
+          ],
           "type": "string"
         },
         "target_id": {
@@ -422,6 +456,7 @@
       },
       "required": [
         "type",
+        "action",
         "target_id"
       ],
       "title": "InteractMsg",
@@ -451,7 +486,20 @@
             "already_held",
             "hands_full",
             "only_watching",
-            "unknown_target"
+            "unknown_target",
+            "opened",
+            "closed",
+            "unlocked",
+            "forcing",
+            "forced",
+            "interrupted",
+            "put_in",
+            "already_open",
+            "already_closed",
+            "not_open",
+            "locked",
+            "doorway_blocked",
+            "cannot_use"
           ],
           "type": "string"
         },
@@ -613,12 +661,24 @@
             }
           ],
           "description": "Id of the player carrying it"
+        },
+        "inside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Id of the open container it lies in"
         }
       },
       "required": [
         "id",
         "position",
-        "held_by"
+        "held_by",
+        "inside"
       ],
       "title": "ObjectState",
       "type": "object"
@@ -1039,8 +1099,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": 7,
-          "default": 7,
+          "const": 8,
+          "default": 8,
           "type": "integer"
         },
         "room_id": {
@@ -1105,12 +1165,18 @@
     },
     "WorldMsg": {
       "additionalProperties": false,
-      "description": "Where every object is, sent on joining and on every change.",
+      "description": "Doors, containers and objects, sent on joining and on every change. Each player gets their\nown: only objects they can see or have seen, where they last saw them. Never what is in a\nclosed container. A client must not show any other object.",
       "properties": {
         "type": {
           "const": "world",
           "default": "world",
           "type": "string"
+        },
+        "fixtures": {
+          "items": {
+            "$ref": "#/$defs/FixtureState"
+          },
+          "type": "array"
         },
         "objects": {
           "items": {
@@ -1121,13 +1187,14 @@
       },
       "required": [
         "type",
+        "fixtures",
         "objects"
       ],
       "title": "WorldMsg",
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v7. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v8. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {

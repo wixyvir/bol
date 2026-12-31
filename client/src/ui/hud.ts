@@ -86,7 +86,7 @@ export class Hud {
         this.prompt,
         el("div", {
           className: "card help",
-          text: "WASD or arrows to move · click to look around · E to interact · F to drop · Enter to chat with anyone nearby · 1 to 3 to pick a reply · Esc to free the mouse",
+          text: "WASD or arrows to move · click to look around · E to interact · R to use what you carry · F to drop · Enter to chat with anyone nearby · 1 to 3 to pick a reply · Esc to free the mouse",
         }),
       ]),
     ]);

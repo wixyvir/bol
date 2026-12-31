@@ -18,6 +18,7 @@ from bol.bots.crew import BotCrew, BotService
 from bol.bots.memory import KEEP_RECENT, SUMMARIZE_ABOVE, Memory
 from bol.bots.personality import pick_personalities, written_personalities
 from bol.bots.prompts import lost_thread
+from bol.config import REPO_ROOT
 from bol.game.goals import Goal
 from bol.game.room import GameRules, MovementRules, Player, Room
 from bol.game.settings import GameSettings
@@ -26,7 +27,7 @@ from bol.game.text import speakable
 from bol.llm.client import LLMError, LLMReply, LLMRequest, ToolCall
 from bol.llm.scheduler import LLMScheduler
 from bol.net.protocol import BotDebugMsg, ChatMsg, PlayerJoinedMsg, PlayerLeftMsg, SnapshotMsg
-from bol.world.scene import SceneEntity
+from bol.world.scene import SceneManifest, SpotEntity, load_manifest
 
 from .conftest import FakeClock, FakeOutbox, game_scene
 
@@ -75,10 +76,16 @@ class ScriptedLLM:
 class Stage:
     """A round with one human and one bot (by default) that only think when told to."""
 
-    def __init__(self, bots: int = 1, debug: bool = False, pace: float = 1.0) -> None:
+    def __init__(
+        self,
+        bots: int = 1,
+        debug: bool = False,
+        pace: float = 1.0,
+        scene: SceneManifest | None = None,
+    ) -> None:
         self.clock = FakeClock()
         self.llm = ScriptedLLM()
-        scene = game_scene()
+        scene = scene or game_scene()
         self.room = Room(
             id="testroom",
             scene=scene,
@@ -183,7 +190,7 @@ async def test_a_bot_can_be_drawn_as_a_target_and_found() -> None:
     target = s.room.players[goal.target_id]
     assert target.kind == "bot"
     s.put(s.ana, *_near(target))
-    assert s.room.interact(s.ana.id, target.id) == "goal_completed"
+    assert s.room.interact(s.ana.id, target.id, "find") == "goal_completed"
     await s.run(0.2)
     assert s.room.state is RoundState.ENDED
 
@@ -303,7 +310,7 @@ async def test_bots_do_not_notice_who_comes_close_behind_a_wall() -> None:
 
 async def test_bots_know_where_objects_start_in_every_round() -> None:
     s = Stage()
-    spots = [SceneEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
+    spots = [SpotEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
     s.room.scene = s.room.scene.model_copy(update={"spots": spots})
     for _ in range(3):
         await s.start()
@@ -508,8 +515,14 @@ async def test_prompts_do_not_depend_on_who_looks_for_what(
 def test_a_secret_reads_the_same_when_it_is_a_decoy() -> None:
     def secret(goals: list[Goal]) -> str:
         names = {"b1": "Mara", "b2": "Pip", "b3": "Ines"}
-        dealt = assign_counter_goals(list(names), goals, names, game_scene(), random.Random(1))
-        return next(g.text for g in dealt.values() if g.target_id == LAMP.target_id)
+        dealt = [
+            goal
+            for seed in range(20)
+            for goal in assign_counter_goals(
+                list(names), goals, names, game_scene(), random.Random(seed)
+            ).values()
+        ]
+        return next(g.text for g in dealt if g.target_id == LAMP.target_id)
 
     assert secret([LAMP]) == secret([])
 
@@ -525,6 +538,31 @@ def test_counter_goals_match_the_goals_and_decoys_fill_up() -> None:
         others = [found["b1"], found["b3"]]
         assert ("hide_object", "obj_lamp") in [(g.kind, g.target_id) for g in others]
         assert len({g.target_id for g in found.values()}) == 3
+
+
+def test_half_of_the_bots_have_affairs_of_their_own() -> None:
+    scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
+    names = {f"b{n}": f"B{n}" for n in range(10)} | {"h1": "Ana"}
+    bots = [i for i in names if i != "h1"]
+    goals = [Goal("object", "obj_owl", "an owl")]
+    hiding = 0
+    for seed in range(20):
+        found = assign_counter_goals(bots, goals, names, scene, random.Random(seed))
+        kinds = [g.kind for g in found.values()]
+        assert sum(k in ("hide_object", "mislead_place", "mislead_player") for k in kinds) == 5
+        assert any(g.target_id == "obj_owl" for g in found.values())
+        hiding += kinds.count("hide_object")
+    assert hiding / 20 < 4, "not all about objects"
+
+
+def test_there_is_a_decoy_even_when_every_goal_is_guarded() -> None:
+    """Or having something to guard would prove that somebody looks for it."""
+    names = {"b1": "Mara", "b2": "Pip", "b3": "Ines"}
+    for seed in range(20):
+        found = assign_counter_goals(
+            list(names), [LAMP, WELL], names, game_scene(), random.Random(seed)
+        )
+        assert {g.target_id for g in found.values()} == {"obj_lamp", "place_well", "obj_key"}
 
 
 def test_more_bots_than_things_to_guard() -> None:
@@ -617,6 +655,7 @@ async def test_nothing_interrupts_a_summary() -> None:
 async def test_an_empty_summary_is_a_failure_and_tried_again_later() -> None:
     s = Stage()
     await s.start()
+    s.put(s.ana, 200, 200)
     memory = s.bots[0]._memory  # pyright: ignore[reportPrivateUsage]
     for n in range(SUMMARIZE_ABOVE + 1):
         memory.add(f"line {n}")

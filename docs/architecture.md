@@ -84,14 +84,14 @@ The server is the single source of truth for who is where, who holds what, who h
 | Client → server | `move` | position, rotation |
 | Client → server | `configure` | tone tags, bot count, character ideas (host only, between rounds) |
 | Client → server | `start` | none (host only) |
-| Client → server | `interact` | target id |
+| Client → server | `interact` | action (take, give, find, open, close, put_in, use) and target id |
 | Client → server | `drop` | none |
 | Client → server | `say` | text, optional target player id |
 | Client → server | `listen` | whether the player wants to hear bots |
 | Client → server | `talk` | start or stop of push-to-talk; binary audio frames in between |
 | Client → server | `typing` | whether the player is writing, until a 5 s pause; an open chat box alone does not count. Repeated, expires after 6 s |
 | Server → client | `snapshot` | positions of all players and bots |
-| Server → client | `world` | where every object is and who holds it; on joining and on every change |
+| Server → client | `world` | state of every door and container, and the objects this player sees or has seen: where, held by whom, in which open container; on joining and on every change |
 | Server → client | `interaction` | what your `interact` did |
 | Server → client | `chat` | speaker, text, addressed to, suggested replies, speech id for who listens |
 | Server → client | `caption` | your own words while you talk, and what became of them |
@@ -147,6 +147,12 @@ for 15 seconds, and it knows which objects it hid. Memory is summed up in the ro
 the bot's other thoughts (so a bot can have a summary running next to its one thought), because a
 busy bot was always interrupted; a failed or empty summary is tried again after 30 seconds.
 
+Milestone 6 adds `open`, `close`, `put_in` and `use`. The body opens doors on its way, and the
+container first when it fetches something from one or puts something in. Going to `hiding_spot` with
+something in hand leaves it there: when that took a second call, bots mostly forgot it, and put the
+object down wherever their arms got tired. About half of the bots guard something; the others have
+an affair of their own.
+
 **LLM scheduler**
 
 - One shared async client, a concurrency limit (start at about 5 parallel calls), timeouts and retry with backoff.
@@ -195,7 +201,7 @@ of six letters or more, names aside, came back in most of them.
 **Scene pipeline**
 
 1. Generate the scene as GLB from low-poly shapes, with a fixed random seed.
-2. Name nodes by convention: `obj_*` for interactable objects, `place_*` for named places, `spot_*` for where objects can start, `spawn_*` for spawn points, `walk_*` for walkable floor, `wall_*` for what blocks sight. The README has the full list.
+2. Name nodes by convention: `obj_*` for interactable objects, `place_*` for named places, `fix_*` for doors and containers, `spot_*` for where objects can start, `spawn_*` for spawn points, `walk_*` for walkable floor, `wall_*` for what blocks sight. The README has the full list.
 3. Store descriptions as custom properties on nodes (glTF "extras"), e.g. `description: "a dented brass lantern"`.
 4. A Python script reads the GLB and writes `scene.json`: entity ids, types, positions, descriptions, plus a walkable grid rasterized from the `walk_*` meshes and a second one, with the same cells, for what blocks sight.
 5. The scene description for the LLM lives next to it in `scene.md`, written by hand.
@@ -203,7 +209,7 @@ of six letters or more, names aside, came back in most of them.
 **Client**
 
 - Loads the GLB with Three.js `GLTFLoader` and maps `obj_*` nodes to live entities driven by the server's `world` messages.
-- Third-person camera, WASD movement, and one interact key that targets the nearest entity in range.
+- Third-person camera, WASD movement, one key for the obvious action with the nearest entity in range and one to use what you carry.
 - HTML overlay for the private goal card, round timer, proximity chat log, speech bubbles above heads (kept on screen and apart; at the edge, with a name, for a speaker out of view), a bot tag on name plates, and the end podium.
 - A debug overlay (dev only) that shows each bot's current plan and last LLM reasoning, which is the fastest way to tune personalities.
 

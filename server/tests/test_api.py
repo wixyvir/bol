@@ -135,17 +135,19 @@ def test_round_over_the_wire(client: TestClient) -> None:
 
         ben.send_json({"type": "say", "text": "found anything?"})
         assert _next(ana, "chat")["text"] == "found anything?"
-        ana.send_json({"type": "interact", "target_id": "obj_nope"})
+        ana.send_json({"type": "interact", "action": "take", "target_id": "obj_nope"})
         assert _next(ana, "interaction")["outcome"] == "unknown_target"
         ana.send_json({"type": "drop"})
         assert _next(ana, "snapshot")["entities"]
 
 
-def test_a_newcomer_is_told_where_the_objects_are(client: TestClient) -> None:
+def test_a_newcomer_is_told_of_every_door_and_of_what_they_can_see(client: TestClient) -> None:
     room_id = _create_room(client)
     with client.websocket_connect(f"/ws/rooms/{room_id}") as ana:
         ana.send_json({"type": "join", "name": "Ana"})
-        assert len(_next(ana, "world")["objects"]) == 12
+        world = _next(ana, "world")
+        assert {f["status"] for f in world["fixtures"]} == {"closed", "locked"}
+        assert 0 < len(world["objects"]) < 12, "the rest is out of sight or in a container"
 
 
 def test_reconnecting_replaces_the_old_connection(client: TestClient) -> None:

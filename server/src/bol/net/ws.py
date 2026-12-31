@@ -122,7 +122,7 @@ async def room_socket(ws: WebSocket, room_id: str) -> None:
                 case StartMsg():
                     room.start_round(player.id)
                 case InteractMsg():
-                    room.interact(player.id, msg.target_id)
+                    room.interact(player.id, msg.target_id, msg.action)
                 case DropMsg():
                     room.drop(player.id)
                 case SayMsg():

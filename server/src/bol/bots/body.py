@@ -9,6 +9,7 @@ from typing import Protocol
 
 from bol.bots.senses import Senses
 from bol.game.room import Player, Room
+from bol.world.fixtures import Fixture
 from bol.world.navigation import Navigator, Point
 
 WALK_SPEED = 2.0
@@ -16,6 +17,10 @@ WALK_SPEED = 2.0
 FOLLOW_S = 30.0
 FOLLOW_M = 2.0
 REACH_M = 1.2
+DELIVERY_LIMIT = 3
+"""A bot on its way to put something somewhere may carry it this many times longer."""
+DOOR_AHEAD_M = 0.9
+"""How far before a closed door a bot opens it."""
 HOLD_SPEECH_S = 30.0
 """A bot that does not get a word in for this long drops what it wanted to say, unless
 somebody waits for it."""
@@ -65,6 +70,26 @@ class Give:
 
 
 @dataclass(frozen=True)
+class Open:
+    fixture_id: str
+
+
+@dataclass(frozen=True)
+class Close:
+    fixture_id: str
+
+
+@dataclass(frozen=True)
+class PutIn:
+    container_id: str
+
+
+@dataclass(frozen=True)
+class Use:
+    fixture_id: str
+
+
+@dataclass(frozen=True)
 class Wait:
     seconds: float
 
@@ -83,7 +108,7 @@ class Speak:
     """A human asked for it: it may come late, but it is never dropped."""
 
 
-Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Wait
+Step = Speak | Walk | Hide | Follow | PickUp | Drop | Give | Open | Close | PutIn | Use | Wait
 
 
 @dataclass(frozen=True)
@@ -133,6 +158,8 @@ class Body:
         self._path: list[Point] | None = None
         self._path_goal: Point | None = None
         self._spot: Point | None = None
+        self._forcing = False
+        """Whether this step is about breaking a lock."""
         self._hideout: Point | None = None
         """The quiet spot it used last."""
         self._attending: str | None = None
@@ -151,9 +178,11 @@ class Body:
     def do(self, steps: Iterable[Step]) -> None:
         """Replace the current plan."""
         self.hush()
-        self._plan = deque(steps)
-        if self._plan and isinstance(self._plan[-1], Hide):
-            self._plan.append(Wait(HIDE_S))
+        self._plan = deque(_without_needless_drops(steps))
+        carries = self._room.held_object(self._player.id) is not None
+        carries = carries or any(isinstance(s, PickUp) for s in self._plan)
+        if self._plan and isinstance(self._plan[-1], Hide) and not carries:
+            self._plan.append(Wait(HIDE_S))  # but not beside something it has just hidden there
         self._done = []
         self._next_step()
 
@@ -215,6 +244,14 @@ class Body:
                 return "putting down what you carry"
             case Give(player_id):
                 return f"bringing what you carry to {name(player_id)}"
+            case Open(fixture_id):
+                return f"going to open {name(fixture_id)}"
+            case Close(fixture_id):
+                return f"going to close {name(fixture_id)}"
+            case PutIn(container_id):
+                return f"putting what you carry in {name(container_id)}"
+            case Use(fixture_id):
+                return f"using what you carry on {name(fixture_id)}"
             case Wait():
                 return "waiting"
             case Speak():
@@ -266,6 +303,7 @@ class Body:
     def _next_step(self) -> None:
         self._step_started = None
         self._path = self._path_goal = self._spot = None
+        self._forcing = False
         self._stroll = []
 
     def _run(self, step: Step, now: float, dt: float) -> PlanEnded | None:
@@ -290,6 +328,11 @@ class Body:
                 self._spot = self._spot or self._quiet_spot()
                 if (arrived := self._walk(self._spot, REACH_M, dt)) is None:
                     return None
+                held = self._room.held_object(self._player.id)
+                if arrived and held is not None:
+                    self._room.drop(self._player.id)
+                    self._senses.hid(held.id)
+                    return PlanEnded(f"you hid {name(held.id)} in your quiet spot", True)
                 return PlanEnded("you reached a quiet spot", arrived)
             case Walk(target_id):
                 if (arrived := self._approach(target_id, dt)) is None:
@@ -314,6 +357,16 @@ class Body:
                 return self._pick_up(object_id, now, dt)
             case Give(player_id):
                 return self._give(player_id, dt)
+            case Open(fixture_id):
+                if (arrived := self._approach(fixture_id, dt)) is None:
+                    return None
+                return self._open(fixture_id) if arrived else self._no_way_to(fixture_id)
+            case Close(fixture_id):
+                return self._close(fixture_id, dt)
+            case PutIn(container_id):
+                return self._put_in(container_id, dt)
+            case Use(fixture_id):
+                return self._use(fixture_id, dt)
 
     def _try_to_say(self, speech: Speak, since: float, now: float) -> bool:
         """Say it if it is the bot's turn. True when it is dealt with, said or not."""
@@ -333,11 +386,18 @@ class Body:
             return PlanEnded(f"you hold {what}", True)
         if self._tired_of.get(object_id, 0.0) > now:
             return PlanEnded(f"your arms are still too tired to carry {what} again", False)
-        if self._senses.objects[object_id].held_by is not None:
+        seen = self._senses.objects[object_id]
+        if seen.position is None:
+            return PlanEnded(f"you do not know where {what} is", False)
+        if seen.held_by is not None:
             return PlanEnded(f"someone is carrying {what}", False)
         if (arrived := self._approach(object_id, dt)) is None:
             return None
-        if arrived and self._room.interact(self._player.id, object_id) == "picked_up":
+        if arrived and seen.inside and not self._room.fixtures[seen.inside].is_open:
+            opened = self._open(seen.inside)
+            if opened is None or not opened.ok:
+                return opened
+        if arrived and self._room.interact(self._player.id, object_id, "take") == "picked_up":
             return PlanEnded(f"you picked up {what}", True)
         return PlanEnded(f"{what} was not there for you to take", False)
 
@@ -348,18 +408,114 @@ class Body:
             return PlanEnded(f"you had nothing to give to {who}", False)
         if (arrived := self._approach(player_id, dt)) is None:
             return None
-        if arrived and self._room.interact(self._player.id, player_id) == "gave":
+        if arrived and self._room.interact(self._player.id, player_id, "give") == "gave":
             return PlanEnded(f"you gave {self._senses.name_of(held.id)} to {who}", True)
         return PlanEnded(f"{who} did not take {self._senses.name_of(held.id)}", False)
 
+    def _no_way_to(self, target_id: str) -> PlanEnded:
+        return PlanEnded(f"you could not get to {self._senses.name_of(target_id)}", False)
+
+    def _open(self, fixture_id: str) -> PlanEnded | None:
+        """Within reach of it. Also uses the key or the axe, if that is what it takes."""
+        me, what = self._player.id, self._senses.name_of(fixture_id)
+        if self._room.is_forcing(me):
+            return None
+        entity = self._room.fixtures[fixture_id].entity
+        outcome = self._room.interact(me, fixture_id, "open")
+        if outcome == "locked":
+            outcome = self._room.interact(me, fixture_id, "use")
+            if outcome == "forcing":
+                self._forcing = True
+                return None
+        match outcome:
+            case "opened":
+                text = f"you opened {what}"
+            case "unlocked":
+                text = f"you unlocked {what}"
+            case "already_open":
+                text = f"you broke {what} open" if self._forcing else f"{what} was already open"
+            case "out_of_range":
+                return self._no_way_to(fixture_id)
+            case _:
+                tools = [self._senses.name_of(t) for t in (entity.key, entity.forced_by) if t]
+                return PlanEnded(f"{what} is locked: it takes {', or '.join(tools)}", False)
+        if entity.kind == "container":
+            content = self._senses.look_inside(fixture_id)
+            text += f", with {self._senses.name_of(content)} inside" if content else ", but empty"
+        return PlanEnded(text, True)
+
+    def _close(self, fixture_id: str, dt: float) -> PlanEnded | None:
+        what = self._senses.name_of(fixture_id)
+        cells = self._room.fixtures[fixture_id].entity.cells
+        cell_of = self._room.scene.grid.cell_of
+        if self._spot is None and cell_of(*self._here) in cells:  # out of the doorway first
+            around = [self._navigator.random_point_near(self._rng, self._here, 2) for _ in range(8)]
+            free = [p for p in around if cell_of(*p) not in cells]
+            self._spot = min(free, key=self._senses.distance, default=None)
+        if self._spot is not None:
+            arrived = self._walk(self._spot, 0.1, dt)
+        else:
+            arrived = self._approach(fixture_id, dt)
+        if arrived is None:
+            return None
+        match self._room.interact(self._player.id, fixture_id, "close"):
+            case "closed":
+                return PlanEnded(f"you closed {what}", True)
+            case "already_closed":
+                return PlanEnded(f"{what} was already closed", True)
+            case "doorway_blocked":
+                return PlanEnded(f"{what} did not close: somebody stood in the way", False)
+            case _:
+                return self._no_way_to(fixture_id)
+
+    def _put_in(self, container_id: str, dt: float) -> PlanEnded | None:
+        me, where = self._player.id, self._senses.name_of(container_id)
+        held = self._room.held_object(me)
+        if held is None:
+            return PlanEnded(f"you had nothing to put in {where}", False)
+        if (arrived := self._approach(container_id, dt)) is None:
+            return None
+        if arrived and not self._room.fixtures[container_id].is_open:
+            opened = self._open(container_id)
+            if opened is None or not opened.ok:
+                return opened
+        if not arrived or self._room.interact(me, container_id, "put_in") != "put_in":
+            return self._no_way_to(container_id)
+        self._senses.look_inside(container_id)
+        self._senses.hid(held.id)
+        text = f"you put {self._senses.name_of(held.id)} in {where}, which is open now"
+        if (taken := self._room.held_object(me)) is not None:
+            text += f", and took {self._senses.name_of(taken.id)} out"
+        return PlanEnded(text, True)
+
+    def _use(self, fixture_id: str, dt: float) -> PlanEnded | None:
+        what = self._senses.name_of(fixture_id)
+        if self._forcing:
+            return self._open(fixture_id)
+        held = self._room.held_object(self._player.id)
+        if held is None:
+            return PlanEnded(f"you had nothing in your hands to use on {what}", False)
+        if (arrived := self._approach(fixture_id, dt)) is None:
+            return None
+        if not arrived:
+            return self._no_way_to(fixture_id)
+        entity = self._room.fixtures[fixture_id].entity
+        if held.id not in (entity.key, entity.forced_by):
+            return PlanEnded(f"{self._senses.name_of(held.id)} is of no use on {what}", False)
+        return self._open(fixture_id)
+
+    def _delivers(self) -> bool:
+        return any(isinstance(s, Hide | Drop | Give | PutIn) for s in self._plan)
+
     def _check_burden(self, now: float) -> str | None:
         """Objects cannot be taken from a holder, so a bot may not keep one forever."""
+        limit = self._carry_limit_s * (DELIVERY_LIMIT if self._delivers() else 1)
         held = self._room.held_object(self._player.id)
         if held is None:
             self._carrying = None
         elif self._carrying is None or self._carrying[0] != held.id:
             self._carrying = (held.id, now)
-        elif now - self._carrying[1] >= self._carry_limit_s:
+        elif now - self._carrying[1] >= limit:
             self._room.drop(self._player.id)
             self._carrying = None
             self._tired_of[held.id] = now + self._carry_limit_s
@@ -376,12 +532,15 @@ class Body:
         place = next((p for p in self._room.scene.places if p.id == target_id), None)
         arrived = self._walk(where, max(place.radius - 0.5, REACH_M) if place else REACH_M, dt)
         player = self._senses.players.get(target_id)
-        if arrived and player is not None and not player.visible:
+        if arrived and player is not None and not self._senses.sees_player(target_id):
             return False  # they were last seen here, but are gone
         return arrived
 
     def _walk(self, goal: Point, within: float, dt: float) -> bool | None:
-        if self._senses.distance(goal) <= within:
+        if self._navigator.is_at(self._here, goal, within):
+            door = self._room.door_between(*self._here, *goal)
+            if door is not None and _flat(door.entity.position) != goal and not self._opens(door):
+                return False
             self._face(goal)
             self._path = None
             return True
@@ -391,16 +550,27 @@ class Body:
             self._path_goal = goal
             if not self._path:
                 return False
-        self._advance(self._path, dt)
-        return None
+        return None if self._advance(self._path, dt) else False
 
-    def _advance(self, path: list[Point], dt: float) -> None:
-        """Walk along the path, consuming it."""
+    def _opens(self, door: Fixture) -> bool:
+        """Open a door in passing. False when it stays closed."""
+        self._room.interact(self._player.id, door.id, "open")
+        return door.is_open
+
+    def _advance(self, path: list[Point], dt: float, strolling: bool = False) -> bool:
+        """Walk along the path, consuming it. Closed doors are opened in passing; False, and no
+        step further, in front of one that stays closed."""
         left = WALK_SPEED * dt
         while path and left > 0:
             x, z = self._here
             tx, tz = path[0]
             distance = math.dist((x, z), (tx, tz))
+            ahead = min(DOOR_AHEAD_M / distance, 1.0) if distance > 0 else 1.0
+            door = self._room.door_between(x, z, x + (tx - x) * ahead, z + (tz - z) * ahead)
+            # On a stroll, it has no business behind closed doors.
+            if door is not None and (strolling or not self._opens(door)):
+                path.clear()
+                return False
             if distance > 0:
                 self._face((tx, tz))
             if distance <= left:
@@ -410,13 +580,14 @@ class Body:
                 tx, tz = x + (tx - x) * left / distance, z + (tz - z) * left / distance
                 left = 0
             self._player.position = (tx, self._player.position[1], tz)
+        return True
 
     def _idle(self, now: float, dt: float) -> None:
         """Stroll around, so a bot without orders never looks switched off."""
         if self._idle_since is None:
             self._idle_since = now
         if self._stroll:
-            self._advance(self._stroll, dt)
+            self._advance(self._stroll, dt, strolling=True)
             if not self._stroll:
                 self._idle_since = now
         elif now - self._idle_since >= STROLL_AFTER_S:
@@ -456,4 +627,18 @@ class Body:
 
     @property
     def _here(self) -> Point:
-        return self._player.position[0], self._player.position[2]
+        return _flat(self._player.position)
+
+
+def _flat(position: tuple[float, float, float]) -> Point:
+    return position[0], position[2]
+
+
+def _without_needless_drops(steps: Iterable[Step]) -> list[Step]:
+    """Going to the quiet spot already leaves there what the bot carries."""
+    kept: list[Step] = []
+    for step in steps:
+        moves = [s for s in kept if not isinstance(s, Speak)]
+        if not (isinstance(step, Drop) and moves and isinstance(moves[-1], Hide)):
+            kept.append(step)
+    return kept

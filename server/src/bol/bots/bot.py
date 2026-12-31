@@ -5,13 +5,28 @@ import logging
 import random
 import re
 from collections import Counter, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from enum import IntEnum
 
 from bol.bots import actions
-from bol.bots.body import Body, Drop, Follow, Give, Hide, PickUp, Speak, Step, Wait, Walk
+from bol.bots.body import (
+    Body,
+    Close,
+    Drop,
+    Follow,
+    Give,
+    Hide,
+    Open,
+    PickUp,
+    PutIn,
+    Speak,
+    Step,
+    Use,
+    Wait,
+    Walk,
+)
 from bol.bots.counter_goals import CounterGoal
 from bol.bots.floor import ANSWER_WAIT_S, Floor
 from bol.bots.memory import Memory
@@ -161,8 +176,14 @@ class Bot:
     # ------------------------------------------------------------------ round
 
     def start(
-        self, goal: CounterGoal, scene_description: str, round_id: str, story: str = ""
+        self,
+        goal: CounterGoal,
+        scene_description: str,
+        round_id: str,
+        story: str = "",
+        knows: Collection[str] = (),
     ) -> None:
+        """``knows``: the objects in closed containers that it knows about."""
         self._goal = goal
         self._system = system_prompt(
             self.personality,
@@ -174,7 +195,7 @@ class Bot:
             story,
         )
         self._tags = {"round": round_id, "bot": self.player.name}
-        self._senses.look_around()
+        self._senses.look_around(knows)
         self._senses.look()
         # Spread the first thoughts, so bots do not all move and speak at once.
         self._idle_at = self._room.clock() + self._rng.uniform(1.0, 10.0)
@@ -487,8 +508,8 @@ class Bot:
         """Words that come back in most of its lines, other than names: a character who sells jam
         must not offer some in every sentence."""
         senses = self._senses
-        names = " ".join(map(senses.name_of, [*senses.players, *senses.objects, *senses.places]))
-        names += f" {self.player.name}"
+        named = [*senses.players, *senses.objects, *senses.places, *senses.fixtures]
+        names = " ".join([*map(senses.name_of, named), self.player.name])
         known = set(_words(names))
         often = Counter(w for line in self._own_lines for w in set(_words(line)) - known)
         least = max(WORN_LINES, len(self._own_lines) / 2)
@@ -612,12 +633,23 @@ class Bot:
                 return PickUp(self._target(target, self._senses.objects))
             case actions.Give(player_id=target):
                 return Give(self._target(target, self._senses.players))
+            case actions.Open(target_id=target):
+                return Open(self._target(target, self._senses.fixtures))
+            case actions.Close(target_id=target):
+                return Close(self._target(target, self._senses.fixtures))
+            case actions.PutIn(container_id=target):
+                return PutIn(self._target(target, self._containers()))
+            case actions.Use(target_id=target):
+                return Use(self._target(target, self._senses.fixtures))
             case actions.Drop():
                 return Drop()
             case actions.Wait(seconds=seconds):
                 return Wait(seconds)
             case _:
                 raise actions.InvalidActionError(f"cannot do {type(action).__name__}")
+
+    def _containers(self) -> dict[str, object]:
+        return {f.id: f for f in self._room.scene.fixtures if f.kind == "container"}
 
     def _target(self, reference: str, among: Mapping[str, object] | None = None) -> str:
         found = self._senses.resolve(reference, among)

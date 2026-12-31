@@ -26,6 +26,8 @@ MAX_EARLIER = 30
 MAX_STORIES = 3
 CALM_CROWD = 4
 """With more bots than this, each one takes its own initiatives less often."""
+INSIDERS = 2
+"""How many bots, drawn at random, know of an object that starts in a closed container."""
 
 
 class BotService:
@@ -160,13 +162,28 @@ class BotCrew:
 
     def start(self) -> None:
         self._last_step = None
+        knowers = self._who_knows()
         for bot in self._bots:
             bot.start(
                 self._secrets[bot.player.id],
                 self._service.scene_description,
                 self._round_id,
                 self._story,
+                {object_id for object_id, bots in knowers.items() if bot.player.id in bots},
             )
+
+    def _who_knows(self) -> dict[str, set[str]]:
+        """Bots by object that starts in a closed container: a few of them, and always the one
+        that wants it for itself. Asking around is how players find it."""
+        ids = [bot.player.id for bot in self._bots]
+        return {
+            o.id: {
+                *self._rng.sample(ids, min(INSIDERS, len(ids))),
+                *(i for i in ids if self._secrets[i].target_id == o.id),
+            }
+            for o in self._room.objects.values()
+            if o.inside is not None
+        }
 
     def step(self) -> None:
         now = self._room.clock()

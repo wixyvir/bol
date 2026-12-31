@@ -7,8 +7,8 @@ mislead or lie.
 - Product requirements: [docs/prd.md](docs/prd.md)
 - Technical architecture and milestones: [docs/architecture.md](docs/architecture.md)
 
-**Status: milestone 6, a richer world, first of three steps.** Players join from a shared link, get a secret goal each,
-carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
+**Status: milestone 6, a richer world, second of three steps.** Players join from a shared link, get a secret goal each,
+open doors and containers, carry objects around, talk to whoever is nearby and race for the podium in a 10 minute round.
 Up to 10 bots live in the scene, a cabin in the woods, each with a secret of its own. The AI invents new ones for every
 round, from the room's story and the mood the host picks. Each player can turn on voice, to hear
 the bots, to talk instead of typing, or both.
@@ -61,7 +61,9 @@ room.
 |---|---|
 | WASD or arrows | Move (by key position, so ZQSD on AZERTY) |
 | Mouse | Look around, after a click on the scene; Esc frees it, the wheel zooms |
-| E | Interact: pick up, hand over, or complete your goal |
+| E | The obvious thing with what is nearest, as the screen says: open, take, put in, pick up, hand over, or complete your goal |
+| Shift+E | Close the door or container next to you |
+| R | Use what you carry: a key or an axe on a lock |
 | F | Drop what you carry |
 | Enter | Chat with players nearby; bots wait while you type |
 | 1 to 3 | Pick a reply suggested by a bot (or click it) |
@@ -104,7 +106,8 @@ To tune bots, `BOL_BOT_DEBUG=true` shows what each one hides, plans and thinks o
 screen, and `LLM_LOG_PATH=bots.sqlite` records every prompt, answer, latency and token count, and the
 model. The log contains what players say near bots, so tell them, and delete it when you are done: nothing
 expires on its own. Only the account running the server can read it. After a playtest,
-`uv run --project server python tools/report_calls.py bots.sqlite` sums it up. Prompts, moods and
+`uv run --project server python tools/report_calls.py bots.sqlite` sums it up, including what bots
+chose to do and how often that failed. Prompts, moods and
 inspirations are in `server/src/bol/bots/prompts/`, the written stand-in characters in
 `server/src/bol/bots/personalities.json`.
 
@@ -183,8 +186,9 @@ random seed: to move the well or plant more trees, change the script, not the GL
 | `wall_*`  | blocks sight                                           |                             |
 | `roof_*`  | hidden while your own avatar is under it               |                             |
 | `flow_*`  | falls and starts again                                 | `fall` (m)                  |
-| `obj_*`   | interactable object                                    | `description`               |
-| `spot_*`  | where an object can start a round (empty node)         |                             |
+| `obj_*`   | interactable object                                    | `description`, `tool` if it is used for something |
+| `fix_*`   | door or container; each child turns by its own `turn` (radians) when it opens | `kind`, `description`, and for a lock `key` and `forced_by` |
+| `spot_*`  | where an object can start a round (empty node)         | `inside`: the container it is in |
 | `place_*` | named place (empty node); `goal` is false for landmarks | `description`, `radius` (m), `goal` |
 | `spawn_*` | spawn point (empty node)                               |                             |
 | other     | decoration                                             |                             |
@@ -209,16 +213,21 @@ The second one refuses a scene where something cannot be reached on foot. Then t
   sends a `correction` when a move is rejected.
 - Each room ticks at 20 Hz and broadcasts a `snapshot` of every player; clients draw others
   about 100 ms in the past and interpolate between snapshots for smooth motion.
-- Where objects are and who holds them goes in a `world` message of its own, sent when you join
-  and whenever it changes.
+- Doors, containers and objects go in a `world` message of their own, sent when you join and
+  whenever it changes. Each player gets only the objects they can see within 30 m or have seen,
+  where they last saw them, never what is in a closed container, and what somebody carries only
+  while they see them: a modified client knows no
+  more than its player.
+- Closed doors block the way and the view. The strongbox takes the key, or the axe and five
+  seconds. A container holds one object, so putting one in takes the other out.
 - Walls block sight, for bots and for name tags alike. In the browser, whatever stands between the
   camera and your avatar opens up, and roofs disappear while you are inside. Without a
   graphics card there are no shadows and fewer pixels; a slow one loses the shadows too.
 - The host starts the round. The server puts everyone back at the campfire, deals the objects to
-  random spots, which only bots know, and gives each human a secret goal (an object, a place or, from three players up, another player). Two
+  random spots, three of them in containers, and gives each human a secret goal (an object, a place or, from three players up, another player). Two
   humans never share a target, and goals are only sent to their owner until the podium.
-- `interact` is the one action for everything: it picks up an object, hands the carried one to a
-  player, or completes your goal. The server checks range, ownership and goals. Being handed the
+- `interact` says what you do and with what: take, give, find, open, close, put in or use. The
+  server checks range, walls, ownership, locks and goals. Being handed the
   object you were looking for counts as finding it.
 - The round ends with 3 finishers, when every human has finished, or after 10 minutes. The host
   can then play again.
@@ -229,8 +238,8 @@ The second one refuses a scene where something cannot be reached on foot. Then t
   leaves, you get a new goal.
 - When the host starts, goals are dealt and one model call invents a story from the context, then
   characters who each have a part in it and a tie to another, which both know about; then the bots join and the timer
-  starts. Each guards a secret: something a human is looking for, a decoy, or
-  an aim of its own. They are never told what players look for.
+  starts. Each guards a secret: something a human is looking for, a decoy, or,
+  for about half of them, an aim of its own. They are never told what players look for.
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
   model only when something happens. A human who talks to a bot stops it and goes before every
   other call. You talk to a bot by standing next to it or saying its name.
@@ -249,7 +258,8 @@ The second one refuses a scene where something cannot be reached on foot. Then t
   to the player concerned.
 - Bots avoid repeating their last lines, do what they agree to (follow, lead the way, hand over an
   object), and have one quiet spot where they hide things, until somebody comes near it.
-- Bots see 15 m and remember where they last saw things; they know where objects lie at the start.
-  They walk slower than players, and must put an object down after 45 seconds, since
-  nobody can take it from them.
+- Bots see 15 m and remember where they last saw things; they know where objects lie at the start,
+  but only two of them know about each one in a container. They walk slower than players, open
+  doors on their way, and must put an object down after 45 seconds, since nobody can take it from
+  them; it may take three times as long when they are bringing it somewhere.
 - Empty rooms survive 2 minutes (so a refresh keeps the room), then are closed.

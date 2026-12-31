@@ -1,19 +1,23 @@
 import { expect, test } from "@playwright/test";
-import { Player } from "./helpers";
+import { luckyRoom, nameOf, Player } from "./helpers";
 
 test("two players play a full round: chat, goals, podium, play again", async ({ browser, request }, testInfo) => {
   test.setTimeout(300_000);
-  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
-  const ana = await Player.join(browser, path, "Ana");
-  const ben = await Player.join(browser, path, "Ben");
-
-  // Only the host can start.
-  await expect(ben.page.locator(".card.round")).toContainText("Waiting for the host");
-  await ana.page.getByRole("button", { name: "Start the round" }).click();
-  for (const { page } of [ana, ben]) {
-    await expect(page.locator(".timer")).toHaveText(/^(10:00|9:5\d)$/);
-    await expect(page.locator(".goal")).toContainText("Your secret goal: find");
-  }
+  // Both have something to find that takes no searching.
+  const [ana, ben] = await luckyRoom(request, async (path) => {
+    const players = [await Player.join(browser, path, "Ana"), await Player.join(browser, path, "Ben")] as const;
+    const [host, guest] = players;
+    // Only the host can start.
+    await expect(guest.page.locator(".card.round")).toContainText("Waiting for the host");
+    await host.page.getByRole("button", { name: "Start the round" }).click();
+    for (const { page } of players) {
+      await expect(page.locator(".timer")).toHaveText(/^(10:00|9:5\d)$/);
+      await expect(page.locator(".goal")).toContainText("Your secret goal: find");
+    }
+    if ((await host.knownGoal()) && (await guest.knownGoal())) return players;
+    for (const { page } of players) await page.context().close();
+    return undefined;
+  });
   expect(await ana.page.locator(".goal").innerText()).not.toBe(await ben.page.locator(".goal").innerText());
 
   // Proximity chat: Enter, type (game keys included), Enter. Ben is next to Ana at the start.
@@ -74,15 +78,69 @@ test("objects are picked up, seen in someone else's hands, and handed over", asy
   const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
   const ana = await Player.join(browser, path, "Ana");
   const ben = await Player.join(browser, path, "Ben");
-  await ana.walkTo(ana.objectAt("obj_book"), 1);
-  await expect(ana.page.locator(".prompt")).toHaveText("E: pick up a red leather book");
+  const id = ana.knownObjects()[0]!;
+  const book = nameOf(id);
+  await ana.walkTo(ana.objectAt(id), 1);
+  await expect(ana.page.locator(".prompt")).toHaveText(`E: pick up ${book}`);
   await ana.page.keyboard.press("KeyE");
-  await expect(ana.page.locator(".prompt")).toContainText("F: drop a red leather book");
+  await expect(ana.page.locator(".prompt")).toContainText(`F: drop ${book}`);
   await ben.walkTo(ana.position(), 1.2);
-  await expect(ana.page.locator(".prompt")).toContainText("E: give a red leather book to Ben");
+  await expect(ana.page.locator(".prompt")).toContainText(`E: give ${book} to Ben`);
   await ana.page.keyboard.press("KeyE");
-  await expect(ben.page.locator(".toasts")).toContainText("Ana gave you a red leather book.");
-  await expect(ben.page.locator(".prompt")).toContainText("F: drop a red leather book");
+  await expect(ben.page.locator(".toasts")).toContainText(`Ana gave you ${book}.`);
+  await expect(ben.page.locator(".prompt")).toContainText(`F: drop ${book}`);
   await ben.page.keyboard.press("KeyF");
   await expect(ben.page.locator(".prompt")).not.toContainText("F: drop");
+});
+
+test("things are put away in a cupboard, and nobody is told what is in there", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+  const ana = await Player.join(browser, path, "Ana");
+  const id = ana.objectOnTheWayTo("fix_cupboard");
+  const what = nameOf(id);
+  const prompt = ana.page.locator(".prompt");
+  await ana.walkTo(ana.objectAt(id), 1);
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText(`F: drop ${what}`);
+
+  expect(ana.status("fix_cabin_door")).toBe("closed");
+  await ana.walkToFixture("fix_cupboard"); // opens the cabin door on the way
+  expect(ana.status("fix_cabin_door")).toBe("open");
+  await expect(prompt).toContainText("E: open the kitchen cupboard");
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText(`E: put ${what} in the kitchen cupboard`);
+  await ana.page.keyboard.press("KeyE");
+  await ana.page.keyboard.press("Shift+KeyE");
+  await expect.poll(() => ana.status("fix_cupboard")).toBe("closed");
+  await expect.poll(() => ana.knows(id)).toBe(false);
+  await expect(prompt).toContainText("E: open the kitchen cupboard"); // the page has caught up
+
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText(`take ${what}`);
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText(`F: drop ${what}`);
+});
+
+test("the strongbox is locked until somebody brings the key or the axe", async ({ browser, request }) => {
+  test.setTimeout(300_000);
+  const [ana, tool] = await luckyRoom(request, async (path) => {
+    const player = await Player.join(browser, path, "Ana");
+    const found = ["obj_key", "obj_axe"].find((id) => player.knownObjects().includes(id));
+    if (found) return [player, found] as const;
+    await player.page.context().close();
+    return undefined;
+  });
+  const prompt = ana.page.locator(".prompt");
+  await ana.walkTo(ana.objectAt(tool), 1);
+  await ana.page.keyboard.press("KeyE");
+  await expect(prompt).toContainText(`F: drop ${nameOf(tool)}`);
+  await ana.walkToFixture("fix_strongbox");
+  await expect(prompt).toContainText("The iron strongbox is locked.");
+  await ana.page.keyboard.press("KeyE");
+  await expect(ana.page.locator(".toasts")).toContainText("It takes a heavy iron key, or a rusty axe.");
+  await expect(prompt).toContainText(new RegExp(`R: (unlock|break open) the iron strongbox with ${nameOf(tool)}`));
+  await ana.page.keyboard.press("KeyR");
+  await expect.poll(() => ana.status("fix_strongbox"), { timeout: 15_000 }).toBe("open");
+  await expect(prompt).toContainText(new RegExp(`E: put ${nameOf(tool)} in the iron strongbox and take`));
 });

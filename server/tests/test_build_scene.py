@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bol.config import REPO_ROOT
-from bol.world.scene import PlaceEntity, SceneEntity
+from bol.world.scene import PlaceEntity, SpotEntity
 
 from .conftest import tiny_scene
 
@@ -47,7 +47,7 @@ def test_a_thin_sheet_blocks_sight_too() -> None:
 
 def test_a_scene_with_something_out_of_reach_is_refused() -> None:
     scene = tiny_scene()
-    lost = SceneEntity(id="spot_lost", position=(30, 0, 30))
+    lost = SpotEntity(id="spot_lost", position=(30, 0, 30))
     check_reachable(scene)
     tiny_place = PlaceEntity(id="place_tiny", position=(1.5, 0, 1.5), radius=0.25)
     check_reachable(scene.model_copy(update={"places": [tiny_place]}))

@@ -1,6 +1,6 @@
 # Milestone 6: richer world
 
-Status: specification, nothing is built yet. It extends the [PRD](prd.md) and the
+Status: the first two of three pull requests are built: the place, then doors and containers. It extends the [PRD](prd.md) and the
 [architecture](architecture.md), and starts once the open work on voice (milestone 5)
 and on the bots' cast and model is merged.
 
@@ -388,5 +388,24 @@ Confirmed on 2026-12-30:
 3. Humans can get the new kind of goal.
 4. Objects start in different spots each round.
 
-The first of the three pull requests, the place, is built. Bots are told the distance to a place
+## As built
+
+**The place.** Bots are told the distance to a place
 only within 15 m, and they start within 25 m of the campfire so that nobody begins alone.
+
+**Doors and containers.** Where the result differs from the text above, or fills a gap in it:
+
+- Players are told about objects they can see within 30 m, against 15 m for bots, so that things do
+  not pop up on screen.
+- Nothing can be taken, given or opened through a wall or a closed door.
+- Shift+E closes the open door or container that E is about, or else the nearest one. An open door
+  comes last for E, or it would get in the way of everything lying near it.
+- Pressing R with the axe starts the five seconds; walking off or dropping the axe stops them.
+- Bots notice when something is not where they last saw it, and then no longer list it.
+- A bot that strolls about without a plan does not open doors.
+- Two changes come from the logs of real rounds. Going to the hiding spot now puts down what the bot
+  carries, and its arms get tired three times later when it is bringing something somewhere. And only
+  about half of the bots guard something, with places and people among the decoys, instead of nearly
+  all of them hiding an object.
+- In the simulated round, the player now walks up to a bot before asking. Standing still in the
+  middle of this larger map, few bots were near enough to hear the question.

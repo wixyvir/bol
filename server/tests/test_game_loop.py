@@ -12,11 +12,12 @@ from bol.net.protocol import (
     CorrectionMsg,
     ErrorMsg,
     GoalMsg,
+    InteractAction,
     InteractionMsg,
     RoundMsg,
     WorldMsg,
 )
-from bol.world.scene import SceneEntity
+from bol.world.scene import SpotEntity
 
 from .conftest import FakeClock, FakeOutbox, game_scene
 
@@ -64,9 +65,13 @@ class Table:
     def put(self, name: str, x: float, z: float) -> None:
         self.players[name].position = (x, 0.0, z)
 
-    def interact(self, name: str, target: str) -> str:
+    def interact(self, name: str, target: str, action: InteractAction | None = None) -> str:
+        """Without an action: the obvious one."""
         target_id = self.players[target].id if target in self.players else target
-        return self.room.interact(self.players[name].id, target_id)
+        if action is None:
+            action = "give" if target in self.players else "take"
+            action = "find" if target.startswith("place_") else action
+        return self.room.interact(self.players[name].id, target_id, action)
 
     def last_round(self, name: str) -> RoundMsg:
         return self.out[name].of_type(RoundMsg)[-1]
@@ -456,7 +461,7 @@ def test_everyone_is_told_where_objects_are_and_only_when_it_changes(clock: Fake
 
 def test_objects_are_dealt_to_other_spots_every_round(clock: FakeClock) -> None:
     t = Table(clock, "Ana", "Ben")
-    spots = [SceneEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
+    spots = [SpotEntity(id=f"spot_{n}", position=(n + 0.5, 0, 0.5)) for n in range(8)]
     t.room.scene = t.room.scene.model_copy(update={"spots": spots})
     seen: set[tuple[tuple[float, float, float], ...]] = set()
     for _ in range(10):

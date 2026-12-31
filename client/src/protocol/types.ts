@@ -7,7 +7,7 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v7. Generated, do not edit.
+ * BOL WebSocket protocol v8. Generated, do not edit.
  */
 export interface Protocol {
   client:
@@ -91,13 +91,16 @@ export interface StartMsg {
   type: "start";
 }
 /**
- * Use the one interact action on an object, player or place in range.
+ * Do something with an object, player, place, door or container in range. ``find`` is for
+ * goals that only need you to be there. The client says what it offered to the player, so that a
+ * door somebody just opened is not closed by mistake.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "InteractMsg".
  */
 export interface InteractMsg {
   type: "interact";
+  action: "take" | "give" | "find" | "open" | "close" | "put_in" | "use";
   target_id: string;
 }
 /**
@@ -168,7 +171,7 @@ export interface TalkMsg {
  */
 export interface WelcomeMsg {
   type: "welcome";
-  protocol_version: 7;
+  protocol_version: 8;
   room_id: string;
   player_id: string;
   /**
@@ -258,14 +261,25 @@ export interface SnapshotMsg {
   entities: EntityState[];
 }
 /**
- * Where every object is, sent on joining and on every change.
+ * Doors, containers and objects, sent on joining and on every change. Each player gets their
+ * own: only objects they can see or have seen, where they last saw them. Never what is in a
+ * closed container. A client must not show any other object.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "WorldMsg".
  */
 export interface WorldMsg {
   type: "world";
+  fixtures: FixtureState[];
   objects: ObjectState[];
+}
+/**
+ * This interface was referenced by `Protocol`'s JSON-Schema
+ * via the `definition` "FixtureState".
+ */
+export interface FixtureState {
+  id: string;
+  status: "open" | "closed" | "locked";
 }
 /**
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -284,6 +298,10 @@ export interface ObjectState {
    * Id of the player carrying it
    */
   held_by: string | null;
+  /**
+   * Id of the open container it lies in
+   */
+  inside: string | null;
 }
 /**
  * The client must snap to this pose: its ``move`` was rejected, or a round starts.
@@ -416,7 +434,20 @@ export interface InteractionMsg {
     | "already_held"
     | "hands_full"
     | "only_watching"
-    | "unknown_target";
+    | "unknown_target"
+    | "opened"
+    | "closed"
+    | "unlocked"
+    | "forcing"
+    | "forced"
+    | "interrupted"
+    | "put_in"
+    | "already_open"
+    | "already_closed"
+    | "not_open"
+    | "locked"
+    | "doorway_blocked"
+    | "cannot_use";
   /**
    * The object that changed hands, if any
    */

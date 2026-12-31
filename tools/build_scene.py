@@ -20,7 +20,15 @@ import pygltflib as gl
 from gltf_io import FloatArray, mesh_triangles, world_matrices
 
 from bol.world.navigation import Navigator
-from bol.world.scene import PlaceEntity, SceneEntity, SceneManifest, WalkGrid
+from bol.world.scene import (
+    FixtureEntity,
+    ObjectEntity,
+    PlaceEntity,
+    SceneEntity,
+    SceneManifest,
+    SpotEntity,
+    WalkGrid,
+)
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 DEFAULT_PLACE_RADIUS = 2.0
@@ -69,29 +77,28 @@ def see_through(walls: list[FloatArray], walk: WalkGrid) -> WalkGrid | None:
     """The cells of the walkable grid that no wall covers. A wall may be a thin sheet."""
     if not walls:
         return None
-    cell = walk.cell_size
     free = np.ones((walk.height, walk.width), dtype=bool)
-
-    def block(x: float, z: float) -> None:
-        i = math.floor((x - walk.origin[0]) / cell)
-        j = math.floor((z - walk.origin[1]) / cell)
-        if 0 <= i < walk.width and 0 <= j < walk.height:
-            free[j, i] = False
-
     for tris in walls:
-        solid = rasterize(tris, cell)
-        covered = [
-            (solid.origin[0] + (i + 0.5) * cell, solid.origin[1] + (j + 0.5) * cell)
-            for j, row in enumerate(solid.rows)
-            for i, c in enumerate(row)
-            if c == "#"
-        ]
-        size = np.ptp(tris.reshape(-1, 3), axis=0)
-        if not covered or min(size[0], size[2]) < cell:
-            covered += _outline(tris, cell / 5)
-        for x, z in covered:
-            block(x, z)
+        for i, j in covered_cells(tris, walk):
+            free[j, i] = False
     return walk.model_copy(update={"rows": _rows(free)})
+
+
+def covered_cells(tris: FloatArray, walk: WalkGrid) -> list[tuple[int, int]]:
+    """The cells [i, j] of the walkable grid that a mesh stands on."""
+    cell = walk.cell_size
+    solid = rasterize(tris, cell)
+    points = [
+        (solid.origin[0] + (i + 0.5) * cell, solid.origin[1] + (j + 0.5) * cell)
+        for j, row in enumerate(solid.rows)
+        for i, c in enumerate(row)
+        if c == "#"
+    ]
+    size = np.ptp(tris.reshape(-1, 3), axis=0)
+    if not points or min(size[0], size[2]) < cell:
+        points += _outline(tris, cell / 5)
+    cells = {walk.cell_of(x, z) for x, z in points}
+    return sorted((i, j) for i, j in cells if 0 <= i < walk.width and 0 <= j < walk.height)
 
 
 def _outline(tris: FloatArray, step: float) -> list[tuple[float, float]]:
@@ -105,10 +112,19 @@ def _outline(tris: FloatArray, step: float) -> list[tuple[float, float]]:
     return points
 
 
+def check_sight(scene: SceneManifest) -> None:
+    for j, row in enumerate(scene.sight.rows if scene.sight else []):
+        for i, c in enumerate(row):
+            if c == "." and scene.grid.rows[j][i] == "#":
+                raise SystemExit(f"whoever stands in cell {i}, {j} is inside a wall, and blind")
+
+
 def check_reachable(scene: SceneManifest) -> None:
     navigator = Navigator(scene)
     x, _, z = scene.spawns[0].position
-    targets = [(e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.spots)]
+    targets: list[tuple[SceneEntity, float]] = [
+        (e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.open_spots, *scene.fixtures)
+    ]
     targets += [(p, max(p.radius - 0.5, REACH_M)) for p in scene.places]
     for entity, within in targets:
         at = (entity.position[0], entity.position[2])
@@ -135,6 +151,17 @@ def _extras(node: gl.Node) -> dict[str, object]:
     return node.extras if isinstance(node.extras, dict) else {}  # pyright: ignore[reportUnknownVariableType]
 
 
+def _text(extras: dict[str, object], name: str) -> str | None:
+    value = extras.get(name)
+    return value if isinstance(value, str) else None
+
+
+def door_cells(tris: list[FloatArray], grid: WalkGrid) -> list[tuple[int, int]]:
+    """What a closed door blocks: the cells it stands on that one could otherwise walk on."""
+    cells = covered_cells(np.concatenate(tris), grid)
+    return [(i, j) for i, j in cells if grid.rows[j][i] == "#"]
+
+
 def build(glb: Path, name: str, cell: float) -> SceneManifest:
     gltf = gl.GLTF2().load(str(glb))
     if gltf is None:
@@ -142,9 +169,10 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
     worlds = world_matrices(gltf)
     walk: list[FloatArray] = []
     walls: list[FloatArray] = []
-    spots: list[SceneEntity] = []
+    spots: list[SpotEntity] = []
     spawns: list[SceneEntity] = []
-    objects: list[SceneEntity] = []
+    objects: list[ObjectEntity] = []
+    fixtures: list[tuple[FixtureEntity, list[FloatArray]]] = []
     places: list[PlaceEntity] = []
 
     for idx, m in worlds.items():
@@ -158,11 +186,33 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         elif node_name.startswith("wall_") and node.mesh is not None:
             walls.append(mesh_triangles(gltf, node.mesh, m))
         elif node_name.startswith("spot_"):
-            spots.append(SceneEntity(id=node_name, position=pos))
+            spots.append(SpotEntity(id=node_name, position=pos, inside=_text(extras, "inside")))
+        elif node_name.startswith("fix_"):
+            kind = _text(extras, "kind")
+            if kind not in ("door", "container"):
+                raise SystemExit(f"{node_name} is of an unknown kind: {kind}")
+            fixture = FixtureEntity(
+                id=node_name,
+                position=pos,
+                description=description,
+                kind=kind,
+                key=_text(extras, "key"),
+                forced_by=_text(extras, "forced_by"),
+            )
+            parts = [c for c in node.children or [] if gltf.nodes[c].mesh is not None]
+            meshes = [mesh_triangles(gltf, gltf.nodes[c].mesh or 0, worlds[c]) for c in parts]
+            fixtures.append((fixture, meshes))
         elif node_name.startswith("spawn_"):
             spawns.append(SceneEntity(id=node_name, position=pos))
         elif node_name.startswith("obj_"):
-            objects.append(SceneEntity(id=node_name, position=pos, description=description))
+            objects.append(
+                ObjectEntity(
+                    id=node_name,
+                    position=pos,
+                    description=description,
+                    tool=extras.get("tool") is True,
+                )
+            )
         elif node_name.startswith("place_"):
             radius = extras.get("radius", DEFAULT_PLACE_RADIUS)
             places.append(
@@ -189,7 +239,15 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         objects=sorted(objects, key=key),
         places=sorted(places, key=key),
         spots=sorted(spots, key=key),
+        fixtures=sorted(
+            (
+                f.model_copy(update={"cells": door_cells(tris, grid)}) if f.kind == "door" else f
+                for f, tris in fixtures
+            ),
+            key=key,
+        ),
     )
+    check_sight(scene)
     check_reachable(scene)
     return scene
 
@@ -208,7 +266,7 @@ def main() -> None:
         f"wrote {args.out}: {manifest.grid.width}x{manifest.grid.height} grid "
         f"({walkable} walkable), {len(manifest.spawns)} spawns, "
         f"{len(manifest.objects)} objects, {len(manifest.places)} places, "
-        f"{len(manifest.spots)} spots"
+        f"{len(manifest.spots)} spots, {len(manifest.fixtures)} fixtures"
     )
 
 

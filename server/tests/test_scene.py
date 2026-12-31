@@ -7,7 +7,14 @@ from pydantic import ValidationError
 from bol.config import REPO_ROOT
 from bol.game.room import GameRules
 from bol.game.settings import Language
-from bol.world.scene import SceneEntity, SceneManifest, WalkGrid, load_manifest, load_names
+from bol.world.scene import (
+    SceneEntity,
+    SceneManifest,
+    SpotEntity,
+    WalkGrid,
+    load_manifest,
+    load_names,
+)
 
 from .conftest import game_scene, tiny_scene
 
@@ -18,7 +25,7 @@ def test_committed_manifest_is_valid() -> None:
     at = [s.position for s in manifest.spawns]
     apart = max(math.dist(a, b) for a in at for b in at)
     assert apart < GameRules().chat_radius, "everybody hears each other at the start"
-    assert (len(manifest.objects), len(manifest.spots)) == (12, 22), "ten spots stay empty"
+    assert (len(manifest.objects), len(manifest.spots)) == (12, 26), "22 and 4 inside"
     size = manifest.grid.width * manifest.grid.cell_size, manifest.grid.height
     assert size == (78, 156), "80 m from edge to edge, less the border nobody can enter"
     names = [
@@ -95,7 +102,7 @@ def test_segment_cannot_squeeze_between_diagonal_cells() -> None:
 def test_every_thing_to_find_is_named_in_every_language() -> None:
     scene = load_manifest(REPO_ROOT / "assets" / "scene.json")
     names = load_names(REPO_ROOT / "assets" / "names.json")
-    things = {e.id for e in (*scene.objects, *scene.places)}
+    things = {e.id for e in (*scene.objects, *scene.places, *scene.fixtures)}
     assert names.keys() == things
     for translations in names.values():
         assert translations.keys() == set(get_args(Language)) - {"en"}
@@ -143,7 +150,7 @@ def test_the_cabin_and_the_cave_hide_who_is_inside() -> None:
 
 def test_there_must_be_a_spot_for_every_object() -> None:
     scene = game_scene()
-    spots = [SceneEntity(id="spot_1", position=(1.5, 0, 1.5))]
+    spots = [SpotEntity(id="spot_1", position=(1.5, 0, 1.5))]
     with pytest.raises(ValidationError, match="fewer spots"):
         SceneManifest.model_validate({**scene.model_dump(), "spots": spots})
 

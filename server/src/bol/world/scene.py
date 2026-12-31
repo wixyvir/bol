@@ -8,7 +8,7 @@ import math
 from functools import cached_property
 from itertools import accumulate
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
@@ -27,6 +27,29 @@ class SceneEntity(_Model):
     id: str
     position: Vec3
     description: str = ""
+
+
+class ObjectEntity(SceneEntity):
+    tool: bool = Field(default=False, description="Needed for something: never starts locked away")
+
+
+class SpotEntity(SceneEntity):
+    inside: str | None = Field(default=None, description="The container it is in, if any")
+
+
+class FixtureEntity(SceneEntity):
+    """Something that stays in place and can be opened and closed."""
+
+    kind: Literal["door", "container"]
+    cells: list[tuple[int, int]] = Field(
+        default=[], description="Cells [i, j] of the grid that nobody passes while it is closed"
+    )
+    key: str | None = Field(default=None, description="The object that unlocks it, if it is locked")
+    forced_by: str | None = Field(default=None, description="The object that breaks the lock")
+
+    @property
+    def lockable(self) -> bool:
+        return self.key is not None or self.forced_by is not None
 
 
 class PlaceEntity(SceneEntity):
@@ -101,6 +124,17 @@ class WalkGrid(_Model):
                 return False
         return True
 
+    def only_blocked_at(self, cells: list[tuple[int, int]]) -> Self:
+        """The same cells, all of them free but these."""
+        rows = [["#"] * self.width for _ in range(self.height)]
+        for i, j in cells:
+            rows[j][i] = "."
+        return self.with_rows(["".join(row) for row in rows])
+
+    def with_rows(self, rows: list[str]) -> Self:
+        """Not ``model_copy``: that would keep what was worked out from the old rows."""
+        return type(self)(**self.model_dump(exclude={"rows"}), rows=rows)
+
     @cached_property
     def _blocked(self) -> list[list[int]]:
         """Number of ``.`` cells above and to the left of each corner of the grid."""
@@ -129,10 +163,11 @@ class SceneManifest(_Model):
         default=None, description="Same cells, ``#`` where one can see through; null for no walls"
     )
     spawns: list[SceneEntity] = Field(min_length=1)
-    objects: list[SceneEntity] = []
-    spots: list[SceneEntity] = Field(
+    objects: list[ObjectEntity] = []
+    spots: list[SpotEntity] = Field(
         default=[], description="Where objects can start; without any, they start where they are"
     )
+    fixtures: list[FixtureEntity] = []
     places: list[PlaceEntity] = []
 
     @model_validator(mode="after")
@@ -140,17 +175,60 @@ class SceneManifest(_Model):
         if self.version != MANIFEST_VERSION:
             raise ValueError(f"unsupported manifest version {self.version}")
         ids = [e.id for e in (*self.spawns, *self.objects, *self.places, *self.spots)]
+        ids += [f.id for f in self.fixtures]
         if len(ids) != len(set(ids)):
             raise ValueError("entity ids must be unique")
         for s in self.spawns:
             if not self.grid.is_walkable(s.position[0], s.position[2]):
                 raise ValueError(f"spawn {s.id} is not on a walkable cell")
-        if self.spots and len(self.spots) < len(self.objects):
-            raise ValueError("there are fewer spots than objects")
+        self._check_fixtures()
+        if self.spots:
+            self._check_spots()
         return self
 
+    def _check_fixtures(self) -> None:
+        objects = {o.id: o for o in self.objects}
+        for f in self.fixtures:
+            if (f.kind == "door") != bool(f.cells):
+                raise ValueError(f"{f.id}: a door blocks cells, and only a door")
+            if f.kind == "door" and f.lockable:
+                raise ValueError(f"{f.id}: doors have no lock, so nobody can be shut in or out")
+            for tool in (f.key, f.forced_by):
+                if tool is not None and (tool not in objects or not objects[tool].tool):
+                    raise ValueError(f"{f.id} needs {tool}, which is no tool of this scene")
+        containers = sorted(f.id for f in self.fixtures if f.kind == "container")
+        if sorted(s.inside for s in self.spots if s.inside) != containers:
+            raise ValueError("every container needs exactly one spot inside")
+
+    def _check_spots(self) -> None:
+        """Whether every deal works out: one object behind each lock, which is never a tool, one
+        in all but one of the other containers, and room for the rest."""
+        locks = sum(f.lockable for f in self.fixtures)
+        if sum(not o.tool for o in self.objects) < locks:
+            raise ValueError("there are fewer objects that are no tools than locks")
+        others = sum(f.kind == "container" for f in self.fixtures) - locks
+        if len(self.open_spots) < len(self.objects) - locks - max(others - 1, 0):
+            raise ValueError("there are fewer spots than objects")
+
+    @property
+    def open_spots(self) -> list[SpotEntity]:
+        return [s for s in self.spots if s.inside is None]
+
+    @cached_property
+    def doorways(self) -> dict[str, WalkGrid]:
+        """By door: the grid with nothing on it but the closed door."""
+        return {f.id: self.grid.only_blocked_at(f.cells) for f in self.fixtures if f.kind == "door"}
+
+    def crosses(self, door_id: str, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """Whether a straight line goes through a doorway."""
+        doorway = self.doorways[door_id]
+        return not (
+            doorway.all_free_between(x0, z0, x1, z1) or doorway.segment_walkable(x0, z0, x1, z1)
+        )
+
     def sees(self, x0: float, z0: float, x1: float, z1: float) -> bool:
-        """True when no wall stands between two points, however far apart they are."""
+        """True when no wall stands between two points, however far apart they are. Doors count
+        as open: whether they are is up to each room."""
         return (
             self.sight is None
             or self.sight.all_free_between(x0, z0, x1, z1)
@@ -158,7 +236,7 @@ class SceneManifest(_Model):
         )
 
     def named(self, names: Names, language: str) -> Self:
-        """The same scene with its objects and places named in another language. Anything without
+        """The same scene with everything in it named in another language. Anything without
         a translation keeps its own description."""
 
         def rename[E: SceneEntity](entities: list[E]) -> list[E]:
@@ -170,7 +248,11 @@ class SceneManifest(_Model):
             ]
 
         return self.model_copy(
-            update={"objects": rename(self.objects), "places": rename(self.places)}
+            update={
+                "objects": rename(self.objects),
+                "places": rename(self.places),
+                "fixtures": rename(self.fixtures),
+            }
         )
 
 

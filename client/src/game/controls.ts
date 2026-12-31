@@ -1,8 +1,9 @@
-export type Action = "interact" | "drop" | "chat" | "reply1" | "reply2" | "reply3";
+export type Action = "interact" | "close" | "use" | "drop" | "chat" | "reply1" | "reply2" | "reply3";
 
-// Physical keys (``code``), so movement works on AZERTY; E and F sit in the same place on both.
+// Physical keys (``code``), so movement works on AZERTY; E, R and F sit in the same place on both.
 const ACTIONS: Record<string, Action> = {
   KeyE: "interact",
+  KeyR: "use",
   KeyF: "drop",
   Enter: "chat",
   NumpadEnter: "chat",
@@ -17,8 +18,8 @@ const TALK_KEY = "KeyV";
  * Keyboard and mouse input for a third-person camera.
  *
  * WASD / arrows move relative to where the camera looks. Click the canvas to capture the mouse
- * (pointer lock) and look around; Esc releases it. The wheel zooms. E, F, Enter and 1 to 3 are actions;
- * V is held to talk.
+ * (pointer lock) and look around; Esc releases it. The wheel zooms. E, Shift+E, R, F, Enter and
+ * 1 to 3 are actions; V is held to talk.
  */
 export class Controls {
   yaw = Math.PI; // camera starts behind the avatar, looking towards +Z
@@ -40,7 +41,7 @@ export class Controls {
         if (isTyping(e)) return;
         this.keys.add(e.code);
         if (e.code === TALK_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) onTalk(true);
-        const action = ACTIONS[e.code];
+        const action = e.code === "KeyE" && e.shiftKey ? "close" : ACTIONS[e.code];
         if (!action || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         // Enter on a focused button presses that button, nothing else.
         if (action === "chat" && e.target instanceof HTMLButtonElement) return;
