@@ -117,7 +117,10 @@ def system_prompt(
 
 def _real_things(things: Collection[str]) -> str:
     if not things:
-        return ""
+        return (
+            "\nThere is nothing to find or carry here. Nobody in the story, a tie or a motive\n"
+            "looks for an object, owes one or wants one back.\n"
+        )
     return (
         f"\nThe only things people can find and carry here: {'; '.join(things)}.\n"
         "Whatever is lost, owed, lent, stolen or looked for in the story, a tie or a motive is\n"
