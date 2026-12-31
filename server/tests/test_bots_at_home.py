@@ -117,6 +117,18 @@ async def test_bots_know_what_they_put_away_and_find_it_again() -> None:
     assert s.carried is s.room.objects["obj_owl"]
 
 
+async def test_a_full_container_takes_nothing_more_from_a_bot() -> None:
+    s = home()
+    await s.settle()
+    s.fill("fix_cupboard", "obj_book")
+    said = await s.order(
+        call("pick_up", object_id="obj_owl"), call("put_in", container_id="fix_cupboard")
+    )
+    assert "the cupboard is full, with a book inside: you still carry an owl" in said
+    assert s.carried is s.room.objects["obj_owl"]
+    assert s.room.objects["obj_book"].inside == "fix_cupboard"
+
+
 async def test_opening_tells_what_is_inside() -> None:
     s = home()
     await s.settle()

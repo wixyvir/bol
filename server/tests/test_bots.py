@@ -1095,6 +1095,13 @@ async def test_pace_stretches_pauses() -> None:
     assert await second_line_after(2) == pytest.approx(2 * await second_line_after(1), abs=0.3)
 
 
+ORDINARY = (
+    *("Before", "Encore", "Personne", "Aujourd'hui", "Todavía", "Außerdem", "Draußen"),
+    *("Qualcosa", "Também", "Misschien"),
+)
+"""At least one for each language."""
+
+
 @pytest.mark.parametrize(
     ("lines", "worn"),
     [
@@ -1102,6 +1109,9 @@ async def test_pace_stretches_pauses() -> None:
         (["Blueberry jam?", "Blueberry!", "The road is long.", "No blueberry left."], "blueberry"),
         (["Hello, Barnaby.", "Barnaby!", "Is Barnaby here?", "Oh, Barnaby."], ""),  # a name
         (["I am {bot}.", "{bot}!", "Ask {bot}.", "Yes, {bot}."], ""),  # its own
+        *(([f"{word}!"] * 4, "") for word in ORDINARY),
+        (["Ma confiture !", "Goûte la confiture.", "Confiture ?", "Oui."], "confiture"),
+        (["Pardon.", "Oh, pardon !", "Mille fois pardon.", "Oui."], "pardon"),
         (["Not with you.", "With you?", "Come with me.", "With whom?"], ""),  # too short
     ],
 )

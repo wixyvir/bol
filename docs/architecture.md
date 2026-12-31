@@ -148,7 +148,8 @@ the bot's other thoughts (so a bot can have a summary running next to its one th
 busy bot was always interrupted; a failed or empty summary is tried again after 30 seconds.
 
 Milestone 6 adds `open`, `close`, `put_in` and `use`. The body opens doors on its way, and the
-container first when it fetches something from one or puts something in. Going to `hiding_spot` with
+container first when it fetches something from one or puts something in. A full container refuses:
+for players it swaps the two objects, but bots who only wanted free hands went on swapping. Going to `hiding_spot` with
 something in hand leaves it there: when that took a second call, bots mostly forgot it, and put the
 object down wherever their arms got tired. About half of the bots guard something; the others have
 an affair of their own.
@@ -192,7 +193,7 @@ answer that still runs out is logged as cut short.
 The call is given the names of the objects in the scene: what the story or a tie is about must be
 one of them, or players search for things that do not exist. In the same spirit, bots are told not
 to ask for work that nobody can do here. A bot is reminded of its last lines, and told which words
-of six letters or more, names aside, came back in most of them.
+of six letters or more, names and ordinary words such as "before" aside, came back in most of them.
 
 ## Client and scene pipeline
 
