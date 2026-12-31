@@ -18,7 +18,21 @@ def test_committed_manifest_is_valid() -> None:
     at = [s.position for s in manifest.spawns]
     apart = max(math.dist(a, b) for a in at for b in at)
     assert apart < GameRules().chat_radius, "everybody hears each other at the start"
-    assert len(manifest.spots) > len(manifest.objects), "some spots stay empty"
+    assert (len(manifest.objects), len(manifest.spots)) == (12, 22), "ten spots stay empty"
+    size = manifest.grid.width * manifest.grid.cell_size, manifest.grid.height
+    assert size == (78, 156), "80 m from edge to edge, less the border nobody can enter"
+    names = [
+        "campfire",
+        "cabin",
+        "waterfall",
+        "footbridge",
+        "cave",
+        "stones",
+        "oak",
+        "well",
+        "trunk",
+    ]
+    assert {p.id for p in manifest.places} == {f"place_{n}" for n in names}
     assert sum(p.goal for p in manifest.places) >= 5, "need one place to find per human"
     assert all(o.id.startswith("obj_") for o in manifest.objects)
     assert all(p.id.startswith("place_") for p in manifest.places)
@@ -123,6 +137,7 @@ def test_the_cabin_and_the_cave_hide_who_is_inside() -> None:
     assert not scene.sees(-15, -14, -25, -14)
     assert scene.sees(-16.2, -14, -16.2, -8), "the door stands open"
     assert not scene.sees(21.5, -37, 14, -29)
+    assert not scene.sees(21.5, -37, 21.5, -29), "not through the water either"
     assert scene.sees(0, 4, 8, 4)
 
 

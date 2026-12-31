@@ -238,7 +238,7 @@ class WelcomeMsg(_Message):
     """Sent once after a successful ``join``."""
 
     type: Literal["welcome"] = "welcome"
-    protocol_version: int = PROTOCOL_VERSION
+    protocol_version: Literal[7] = PROTOCOL_VERSION
     room_id: str
     player_id: str
     resume_token: str = Field(

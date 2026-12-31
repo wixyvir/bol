@@ -44,14 +44,16 @@ class Navigator:
         return rng.choice(self._centres)
 
     def random_point_near(self, rng: random.Random, near: Point, radius: float) -> Point:
-        """A random reachable point about ``radius`` from ``near`` at most. Falls back on
-        anywhere, when ``near`` is far from everything."""
+        """A random reachable point about ``radius`` from ``near`` at most. Anywhere, only when
+        nothing that near can be reached."""
         for _ in range(30):
             away, angle = radius * math.sqrt(rng.random()), rng.uniform(0, math.tau)
             x, z = near[0] + away * math.cos(angle), near[1] + away * math.sin(angle)
             if (n := self._index.get(self._grid.cell_of(x, z))) is not None:
                 return self._centres[n]
-        return self.random_point(rng)
+        # Rare: next to nothing around ``near`` can be reached, so look at every cell.
+        around = [c for c in self._centres if math.dist(c, near) <= radius]
+        return rng.choice(around) if around else self.random_point(rng)
 
     def find_path(self, start: Point, goal: Point, within: float) -> list[Point] | None:
         """Waypoints from ``start`` to a spot at most ``within`` metres from ``goal``.

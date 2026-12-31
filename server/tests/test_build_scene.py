@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bol.config import REPO_ROOT
-from bol.world.scene import SceneEntity
+from bol.world.scene import PlaceEntity, SceneEntity
 
 from .conftest import tiny_scene
 
@@ -37,10 +37,20 @@ def test_walls_block_exactly_the_cells_they_stand_on() -> None:
     assert see_through([], floor) is None
 
 
+def test_a_thin_sheet_blocks_sight_too() -> None:
+    floor = rasterize(np.array(_box(0, 0, 3, 2), dtype=np.float32), cell=0.5)
+    sheet = [[[0.6, 0, 0.8], [2.4, 0, 0.8], [2.4, 2, 0.8]]]
+    sight = see_through([np.array(sheet, dtype=np.float32)], floor)
+    assert sight is not None
+    assert sight.rows == ["######", "#....#", "######", "######"]
+
+
 def test_a_scene_with_something_out_of_reach_is_refused() -> None:
     scene = tiny_scene()
     lost = SceneEntity(id="spot_lost", position=(30, 0, 30))
     check_reachable(scene)
+    tiny_place = PlaceEntity(id="place_tiny", position=(1.5, 0, 1.5), radius=0.25)
+    check_reachable(scene.model_copy(update={"places": [tiny_place]}))
     with pytest.raises(SystemExit, match="spot_lost"):
         check_reachable(scene.model_copy(update={"spots": [lost]}))
 

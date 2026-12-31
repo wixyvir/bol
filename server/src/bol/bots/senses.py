@@ -62,7 +62,7 @@ class Senses:
             if seen.visible:
                 seen.position = _flat(player.position)
             if player.kind == "human":
-                noticed += self._notice_approach(player)
+                noticed += self._notice_approach(player, seen.visible)
         for gone in self.players.keys() - self._room.players.keys():
             del self.players[gone]
             self._close.discard(gone)
@@ -88,11 +88,11 @@ class Senses:
                 noticed.append(self._notice_object(obj.id, held_before, obj.held_by))
         return noticed
 
-    def _notice_approach(self, human: Player) -> list[Noticed]:
+    def _notice_approach(self, human: Player, visible: bool) -> list[Noticed]:
         away = self.distance(_flat(human.position))
         if away > AWAY_M:
             self._close.discard(human.id)
-        elif away <= APPROACH_M and human.id not in self._close:
+        elif visible and away <= APPROACH_M and human.id not in self._close:
             self._close.add(human.id)
             return [Noticed(f"{human.name} comes up close to you.", human_id=human.id)]
         return []
@@ -207,7 +207,11 @@ class Senses:
         name = place.description or place.id
         if gap <= 0:
             return f"at {name}"
-        return f"near {name}" if gap <= LANDMARK_M else f"in the open, {gap:.0f} m from {name}"
+        if gap <= LANDMARK_M:
+            return f"near {name}"
+        # Still named when it is far: that is how a bot tells others where something lies.
+        away = f"{gap:.0f} m from {name}" if gap <= SIGHT_M else f"{name} is the closest place"
+        return f"in the open, {away}"
 
 
 def _flat(position: tuple[float, float, float]) -> tuple[float, float]:

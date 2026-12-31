@@ -516,7 +516,7 @@ def waterfall(w: SceneWriter, rng: random.Random) -> None:
         x = 20.2 + k * 0.52
         depth = rng.uniform(0, 0.12)
         sheet.box((x, -0.5, z + depth - 0.08), (x + 0.52, 7.05, z + depth + 0.08), WATER)
-    w.add("water_sheet", sheet)
+    w.add("wall_water", sheet)  # nobody sees through it, or the cave would be no secret
     for n in range(12):
         streak = Mesh(rng, 0.02)
         long = rng.uniform(1.0, 2.2)

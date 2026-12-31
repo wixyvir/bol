@@ -29,6 +29,8 @@ const WALK_SPEED = 4.5;
 const INTERP_DELAY_S = 0.1;
 /** Name tags fade out beyond this, so finding a player takes some looking around. */
 const NAME_TAG_RANGE = 15;
+/** Does not compile when the server's is another one. */
+const PROTOCOL_VERSION: WelcomeMsg["protocol_version"] = 7;
 
 interface Remote {
   info: PlayerInfo;
@@ -48,7 +50,7 @@ export class Game {
   private grid: WalkGrid | undefined;
   private sight: WalkGrid | undefined;
   /** What your goal is, until you have found it. */
-  private wanted: string | undefined;
+  private wanted: Pick<Target, "kind" | "label"> | undefined;
   private disposed = false;
 
   private selfId = "";
@@ -200,6 +202,11 @@ export class Game {
   }
 
   private onWelcome(msg: WelcomeMsg): void {
+    if (msg.protocol_version !== PROTOCOL_VERSION) {
+      this.conn?.close();
+      this.hud.showFatal("This page and the server are not the same version. Reload, or restart the server.");
+      return;
+    }
     this.selfId = msg.player_id;
     saveResumeToken(this.roomId, msg.resume_token);
     this.sendInterval = 1 / msg.tick_hz;
@@ -246,7 +253,8 @@ export class Game {
 
   private onGoal(msg: GoalMsg): void {
     this.onlyWatching = msg.goal === null;
-    this.wanted = msg.goal?.completed ? undefined : msg.goal?.description;
+    const goal = msg.goal?.completed ? null : msg.goal;
+    this.wanted = goal ? { kind: goal.kind, label: goal.description } : undefined;
     this.hud.setGoal(msg);
     const toast = goalToast(msg);
     if (toast) this.hud.toast(toast);

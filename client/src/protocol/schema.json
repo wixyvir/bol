@@ -1039,6 +1039,7 @@
           "type": "string"
         },
         "protocol_version": {
+          "const": 7,
           "default": 7,
           "type": "integer"
         },

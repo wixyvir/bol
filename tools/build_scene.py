@@ -66,26 +66,50 @@ def _rows(free: npt.NDArray[np.bool_]) -> list[str]:
 
 
 def see_through(walls: list[FloatArray], walk: WalkGrid) -> WalkGrid | None:
-    """The cells of the walkable grid that no wall covers."""
+    """The cells of the walkable grid that no wall covers. A wall may be a thin sheet."""
     if not walls:
         return None
     cell = walk.cell_size
-    solid = rasterize(np.concatenate(walls), cell)
-    di = round((solid.origin[0] - walk.origin[0]) / cell)
-    dj = round((solid.origin[1] - walk.origin[1]) / cell)
     free = np.ones((walk.height, walk.width), dtype=bool)
-    for j, row in enumerate(solid.rows):
-        for i, c in enumerate(row):
-            if c == "#" and 0 <= i + di < walk.width and 0 <= j + dj < walk.height:
-                free[j + dj, i + di] = False
+
+    def block(x: float, z: float) -> None:
+        i = math.floor((x - walk.origin[0]) / cell)
+        j = math.floor((z - walk.origin[1]) / cell)
+        if 0 <= i < walk.width and 0 <= j < walk.height:
+            free[j, i] = False
+
+    for tris in walls:
+        solid = rasterize(tris, cell)
+        covered = [
+            (solid.origin[0] + (i + 0.5) * cell, solid.origin[1] + (j + 0.5) * cell)
+            for j, row in enumerate(solid.rows)
+            for i, c in enumerate(row)
+            if c == "#"
+        ]
+        size = np.ptp(tris.reshape(-1, 3), axis=0)
+        if not covered or min(size[0], size[2]) < cell:
+            covered += _outline(tris, cell / 5)
+        for x, z in covered:
+            block(x, z)
     return walk.model_copy(update={"rows": _rows(free)})
+
+
+def _outline(tris: FloatArray, step: float) -> list[tuple[float, float]]:
+    """Points (x, z) all along the edges: a sheet covers the middle of a cell only by luck."""
+    points: list[tuple[float, float]] = []
+    for a, b, c in tris[:, :, [0, 2]].astype(np.float64):
+        for p, q in ((a, b), (b, c), (c, a)):
+            for t in np.linspace(0, 1, 1 + math.ceil(math.dist(p, q) / step)):
+                x, z = p + t * (q - p)
+                points.append((float(x), float(z)))
+    return points
 
 
 def check_reachable(scene: SceneManifest) -> None:
     navigator = Navigator(scene)
     x, _, z = scene.spawns[0].position
     targets = [(e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.spots)]
-    targets += [(p, p.radius - 0.5) for p in scene.places]
+    targets += [(p, max(p.radius - 0.5, REACH_M)) for p in scene.places]
     for entity, within in targets:
         at = (entity.position[0], entity.position[2])
         if navigator.find_path((x, z), at, within) is None:

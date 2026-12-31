@@ -5,7 +5,7 @@ import pytest
 
 from bol.config import REPO_ROOT
 from bol.world.navigation import Navigator, Point
-from bol.world.scene import SceneManifest, load_manifest
+from bol.world.scene import SceneEntity, SceneManifest, load_manifest
 
 from .conftest import tiny_scene
 
@@ -44,6 +44,18 @@ def test_random_points_stay_near() -> None:
         assert math.dist(point, (2.5, 2.5)) <= 2 + math.sqrt(0.5)
     x, z = navigator.random_point_near(rng, (99, 99), 2)
     assert tiny_scene().grid.is_walkable(x, z), "nothing near: anywhere will do"
+
+
+def test_random_points_stay_near_even_in_a_tight_spot() -> None:
+    """Hardly any of the circle is free: thirty tries at random often miss it."""
+    scene = tiny_scene()
+    rows = ["#" + "." * 9] + ["#........."] * 8 + ["#" * 10]
+    grid = scene.grid.model_copy(update={"rows": rows})
+    spawns = [SceneEntity(id="spawn_1", position=(0.5, 0, 0.5))]
+    navigator = Navigator(scene.model_copy(update={"grid": grid, "spawns": spawns}))
+    for seed in range(200):
+        point = navigator.random_point_near(random.Random(seed), (9.5, 7.5), 2.01)
+        assert math.dist(point, (9.5, 7.5)) <= 2.01 + math.sqrt(0.5)
 
 
 def test_paths_are_hardly_longer_than_they_need_to_be() -> None:

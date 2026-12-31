@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import type { Avatar } from "./avatar";
 import { BubbleLayer } from "./bubbles";
+import { drawsInSoftware, SlowFrames } from "./graphics";
 import { SeeThrough } from "./seethrough";
 
 /** Half the width of the square around the player where things cast shadows. */
@@ -11,20 +12,8 @@ const SHADOWS_M = 32;
 const SHADOW_STEP_M = 4;
 const SUN = new THREE.Vector3(-34, 30, 22);
 const FALL_SPEED = 5;
-/** This many frames in a row slower than this, and the computer is asked for less. */
-const SLOW_FRAMES = 20;
-const SLOW_FRAME_S = 0.05;
 /** Fewer pixels when the processor has to draw them. */
 const SOFTWARE_PIXEL_RATIO = 0.75;
-
-/** Whether the browser has no graphics card to use. */
-function drawsInSoftware(): boolean {
-  const gl = document.createElement("canvas").getContext("webgl2");
-  const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  const name = String(gl?.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
-  gl?.getExtension("WEBGL_lose_context")?.loseContext();
-  return /swiftshader|llvmpipe|basic render/i.test(name);
-}
 
 /** Part of a waterfall: it goes down, then starts again at the top. */
 interface Flow {
@@ -44,7 +33,7 @@ export class World {
   private readonly seeThrough = new SeeThrough();
   private readonly roofs: { node: THREE.Object3D; box: THREE.Box3 }[] = [];
   private readonly flows: Flow[] = [];
-  private slowFrames = 0;
+  private readonly slowFrames = new SlowFrames();
   private readonly labels = new CSS2DRenderer();
   private readonly bubbles: BubbleLayer;
   private readonly abort = new AbortController();
@@ -166,9 +155,7 @@ export class World {
 
   /** Shadows cost half of the frames on a weak graphics card: moving smoothly matters more. */
   private keepUp(dt: number): void {
-    if (!this.sun.castShadow) return;
-    this.slowFrames = dt > SLOW_FRAME_S ? this.slowFrames + 1 : 0;
-    if (this.slowFrames < SLOW_FRAMES) return;
+    if (!this.sun.castShadow || !this.slowFrames.add(dt)) return;
     console.info("slow graphics: shadows are off");
     this.sun.castShadow = false;
     this.renderer.setPixelRatio(1);

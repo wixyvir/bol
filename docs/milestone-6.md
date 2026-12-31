@@ -296,6 +296,9 @@ The version goes up by one from milestone 5 (6 to 7).
 | Server → client | `snapshot` | No longer carries objects |
 | Server → client | `interaction` | New outcomes such as `opened`, `locked`, `lit`, `filled`, `doorway_blocked`, `cannot_use` |
 
+- **Each player only gets the objects they can see or have seen**, from the second pull request on.
+  The first one still sends every position to everyone, as before, so a modified client could go
+  straight to its goal.
 - **What is in a closed container is not sent**, not even its position. Clients hide any object that
   `world` does not list. Otherwise a modified client would see through every lid.
 - With 15 players, a snapshot is about 1.8 KB today. Twelve objects in it would make 2.4 KB, 20 times

@@ -168,7 +168,7 @@ export interface TalkMsg {
  */
 export interface WelcomeMsg {
   type: "welcome";
-  protocol_version: number;
+  protocol_version: 7;
   room_id: string;
   player_id: string;
   /**

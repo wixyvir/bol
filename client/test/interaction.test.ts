@@ -17,9 +17,12 @@ describe("nearestTarget", () => {
   });
 
   it("puts what you are looking for first, when it is in reach", () => {
-    expect(nearestTarget(0, 0, [key, ben, well], "the well")).toBe(well);
-    expect(nearestTarget(0, 9, [key, ben, well], "the well")).toBeUndefined();
-    expect(nearestTarget(0, 0, [key, ben, well], "the oak")).toBe(ben);
+    const wanted = { kind: "place", label: "the well" } as const;
+    expect(nearestTarget(0, 0, [key, ben, well], wanted)).toBe(well);
+    expect(nearestTarget(0, 9, [key, ben, well], wanted)).toBeUndefined();
+    expect(nearestTarget(0, 0, [key, ben, well], { kind: "place", label: "the oak" })).toBe(ben);
+    const impostor = { ...ben, label: "the well" }; // players choose their names
+    expect(nearestTarget(0, 0, [impostor, key, well], wanted)).toBe(well);
   });
 });
 
