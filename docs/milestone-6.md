@@ -1,6 +1,7 @@
 # Milestone 6: richer world
 
-Status: the first two of three pull requests are built: the place, then doors and containers. It extends the [PRD](prd.md) and the
+Status: built, in three pull requests: the place, then doors and containers, then fire, water and light. The
+measures over real rounds are still to be taken (see [Checks](#checks)). It extends the [PRD](prd.md) and the
 [architecture](architecture.md), and starts once the open work on voice (milestone 5)
 and on the bots' cast and model is merged.
 
@@ -409,3 +410,23 @@ only within 15 m, and they start within 25 m of the campfire so that nobody begi
   all of them hiding an object.
 - In the simulated round, the player now walks up to a bot before asking. Standing still in the
   middle of this larger map, few bots were near enough to hear the question.
+
+**Fire, water, light and the new goals.** Likewise:
+
+- The version of the protocol is 9. `world` says of a fire that it is `out` or `burning`, and of an
+  object that it is `lit` or `full`. What a goal asks for is written in the scene, as the `task` of a fixture.
+- Lighting the carried lantern at the campfire is `use` on the campfire, so R does it. Nothing puts the
+  lantern out, and only water puts out the fire.
+- The screen says what a fire or the waterfall takes when you come with empty hands or the wrong thing,
+  such as "The campfire is out. It takes a tin tinderbox, or a dented brass lantern that is lit."
+- "See what is in the iron strongbox" also completes for whoever forces or unlocks it, and with E for whoever finds
+  it open. If somebody closed it again, opening it is enough: it never locks twice.
+- In the second step, a bot swapped two objects in a chest over and over. So that fire and water do not
+  start the same, a bot is told what its action changed and what it still carries, filling a full bucket is refused,
+  and it is not offered to put out the fire it lit, or to light again the one it put out. It still can, when
+  somebody asks.
+- A campfire is a place as well as a fixture, and so is the waterfall. A name that fits both means one or the other,
+  depending on what the bot wants to do.
+- Flames, the glow of the lantern and the water in the bucket are parts of the scene file that show only in
+  that state. The two lights are always in the scene and dark when off, since adding one freezes the screen for
+  a moment. Without a graphics card there are flames, but no light from them.

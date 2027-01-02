@@ -16,7 +16,10 @@ MANIFEST_VERSION = 2
 
 Vec3 = tuple[float, float, float]
 Names = dict[str, dict[str, str]]
-"""Description by entity id and language."""
+"""Description by entity id and language; what a fixture asks for is under its id and ``.task``."""
+Role = Literal["tinder", "light", "vessel"]
+"""What an object is good for besides being carried: tinder lights fires and lights, a light can be
+lit and passes the flame on, a vessel can be filled with water."""
 
 
 class _Model(BaseModel):
@@ -31,6 +34,7 @@ class SceneEntity(_Model):
 
 class ObjectEntity(SceneEntity):
     tool: bool = Field(default=False, description="Needed for something: never starts locked away")
+    role: Role | None = Field(default=None, description="What it does with fire and water, if any")
 
 
 class SpotEntity(SceneEntity):
@@ -38,9 +42,15 @@ class SpotEntity(SceneEntity):
 
 
 class FixtureEntity(SceneEntity):
-    """Something that stays in place and can be opened and closed."""
+    """Something that stays in place, and that one can do something with."""
 
-    kind: Literal["door", "container"]
+    kind: Literal["door", "container", "fire", "water"]
+    radius: float | None = Field(
+        default=None, gt=0, description="How close one has to be, in metres, if not arm's length"
+    )
+    task: str = Field(
+        default="", description='What a player may have to do with it, e.g. "Light the campfire"'
+    )
     cells: list[tuple[int, int]] = Field(
         default=[], description="Cells [i, j] of the grid that nobody passes while it is closed"
     )
@@ -50,6 +60,10 @@ class FixtureEntity(SceneEntity):
     @property
     def lockable(self) -> bool:
         return self.key is not None or self.forced_by is not None
+
+    @property
+    def opens(self) -> bool:
+        return self.kind in ("door", "container")
 
 
 class PlaceEntity(SceneEntity):
@@ -196,6 +210,11 @@ class SceneManifest(_Model):
             for tool in (f.key, f.forced_by):
                 if tool is not None and (tool not in objects or not objects[tool].tool):
                     raise ValueError(f"{f.id} needs {tool}, which is no tool of this scene")
+            needs = {"fire": "tinder", "water": "vessel"}.get(f.kind)
+            if needs and not any(o.tool and o.role == needs for o in self.objects):
+                raise ValueError(f"{f.id} is of no use without a tool that is a {needs}")
+            if f.task and not (needs or f.lockable):
+                raise ValueError(f"{f.id}: there is nothing to do with it that makes a goal")
         containers = sorted(f.id for f in self.fixtures if f.kind == "container")
         if sorted(s.inside for s in self.spots if s.inside) != containers:
             raise ValueError("every container needs exactly one spot inside")
@@ -251,7 +270,12 @@ class SceneManifest(_Model):
             update={
                 "objects": rename(self.objects),
                 "places": rename(self.places),
-                "fixtures": rename(self.fixtures),
+                "fixtures": [
+                    f.model_copy(
+                        update={"task": names.get(f"{f.id}.task", {}).get(language, f.task)}
+                    )
+                    for f in rename(self.fixtures)
+                ],
             }
         )
 

@@ -47,6 +47,18 @@ export class Player {
     return player;
   }
 
+  /** Open the page as somebody who is in the room already. */
+  static async takeOver(browser: Browser, { path, name, token }: Seat): Promise<Player> {
+    const context = await browser.newContext({ viewport: { width: 960, height: 600 } });
+    const key = `bol.resume.${path.split("/").at(-1)}`;
+    await context.addInitScript(([k, v]) => sessionStorage.setItem(k!, v!), [key, token]);
+    const player = new Player(await context.newPage());
+    await player.page.goto(path);
+    await player.page.getByPlaceholder("Your name").fill(name);
+    await player.enter();
+    return player;
+  }
+
   /** Refresh the page and join again; the name is remembered. */
   async reload(): Promise<void> {
     this.snapshot = undefined;
@@ -191,6 +203,68 @@ export class Player {
     await expect(this.page.locator(".prompt")).toContainText(`${wanted}`);
     await this.page.keyboard.press("KeyE");
   }
+}
+
+/** A player in a round that has started, whom a page can take over from. */
+export interface Seat {
+  path: string;
+  name: string;
+  token: string;
+  /** What they have to find or do. */
+  goal: string;
+  /** The objects they can see lying somewhere. */
+  objects: string[];
+}
+
+/** Start rounds without a browser, which takes no time, until one deals what the test needs. */
+export async function luckyRound(
+  request: APIRequestContext,
+  baseURL: string,
+  names: string[],
+  lucky: (seats: Seat[]) => boolean,
+): Promise<Seat[]> {
+  for (let n = 0; n < 150; n++) {
+    const { path } = (await (await request.post("/api/rooms")).json()) as { path: string };
+    const seats = await deal(`${baseURL.replace("http", "ws")}/ws/rooms/${path.split("/").at(-1)}`, path, names);
+    if (lucky(seats)) return seats;
+  }
+  throw new Error("no round had what the test needs");
+}
+
+/** Whether a walk is all it takes to reach their goal. */
+export function isEasy({ goal, objects }: Seat): boolean {
+  return scene.places.some((p) => p.description === goal) || objects.some((id) => nameOf(id) === goal);
+}
+
+async function deal(url: string, path: string, names: string[]): Promise<Seat[]> {
+  const sockets: WebSocket[] = [];
+  const dealt: Promise<Seat>[] = [];
+  for (const name of names) {
+    const ws = new WebSocket(url);
+    sockets.push(ws);
+    const seat: Seat = { path, name, token: "", goal: "", objects: [] };
+    await new Promise<void>((joined, failed) => {
+      ws.onopen = () => ws.send(JSON.stringify({ type: "join", name }));
+      ws.onerror = () => failed(new Error(`cannot reach ${url}`));
+      dealt.push(
+        new Promise((done) => {
+          ws.onmessage = ({ data }) => {
+            const msg = JSON.parse(String(data)) as ServerMessage;
+            if (msg.type === "welcome") {
+              seat.token = msg.resume_token;
+              joined();
+            } else if (msg.type === "goal") seat.goal = msg.goal?.description ?? "";
+            else if (msg.type === "world") seat.objects = msg.objects.filter((o) => o.inside === null).map((o) => o.id);
+            else if (msg.type === "snapshot" && seat.goal) done(seat); // the new world came before it
+          };
+        }),
+      );
+    });
+  }
+  sockets[0]!.send(JSON.stringify({ type: "start" }));
+  const seats = await Promise.all(dealt);
+  for (const ws of sockets) ws.close();
+  return seats;
 }
 
 /** Rooms are dealt at random: make new ones until ``prepare`` finds what the test needs. */

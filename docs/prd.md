@@ -6,7 +6,7 @@ Dec 13, 2026 · @Cyprien
 
 BOL is a browser-based multiplayer 3D exploration game where up to 5 humans and 10 AI bots share one scene, and every round plays differently because bot personalities and goals are regenerated each game.
 
-**Vision.** Humans chase personal goals (find a player, an object or a place) while AI bots with their own personalities and counter-goals help, hide, mislead or lie. Bots run on an OpenAI-compatible API (Mistral 5 Flash for the prototype).
+**Vision.** Humans chase personal goals (find a player, an object or a place, or do something there) while AI bots with their own personalities and counter-goals help, hide, mislead or lie. Bots run on an OpenAI-compatible API (Mistral 5 Flash for the prototype).
 
 **Prototype goals**
 
@@ -36,8 +36,9 @@ Each human gets one secret goal per round, completes it by interacting with the 
 | Find a player | Find the player named Mara | Interacting with that player |
 | Find an object | Find the brass lantern | Interacting with the object |
 | Find a place | Find the old well | Interacting with the place marker |
+| Do something | Light the campfire | Doing it, whoever did it before |
 
-**Bot counter-goals** are linked to human goals without the bot knowing which human holds them, for example: hide the brass lantern, avoid being found by strangers, or give wrong directions to the old well.
+**Bot counter-goals** are linked to human goals without the bot knowing which human holds them, for example: hide the brass lantern, avoid being found by strangers, give wrong directions to the old well, or keep the campfire out.
 
 **Rules**
 

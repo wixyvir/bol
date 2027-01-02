@@ -11,7 +11,7 @@ from typing import Literal
 
 from bol.world.scene import SceneManifest
 
-GoalKind = Literal["player", "object", "place"]
+GoalKind = Literal["player", "object", "place", "action"]
 
 MIN_PLAYERS_FOR_PLAYER_GOALS = 3
 """With two players, "find the other one" is not a search."""
@@ -22,7 +22,8 @@ class Goal:
     kind: GoalKind
     target_id: str
     description: str
-    """What the player has to find, e.g. "a dented brass lantern" or a player's name."""
+    """What the player has to find, e.g. "a dented brass lantern" or a player's name. For an action,
+    what they have to do, e.g. "Light the campfire"; ``target_id`` is what they do it with."""
 
 
 def possible_goals(
@@ -32,6 +33,7 @@ def possible_goals(
     goals: dict[GoalKind, list[Goal]] = {
         "object": [Goal("object", o.id, o.description or o.id) for o in scene.objects],
         "place": [Goal("place", p.id, p.description or p.id) for p in scene.places if p.goal],
+        "action": [Goal("action", f.id, f.task) for f in scene.fixtures if f.task],
         "player": [],
     }
     if len(players) >= MIN_PLAYERS_FOR_PLAYER_GOALS:

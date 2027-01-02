@@ -161,3 +161,43 @@ def cabin_scene() -> SceneManifest:
             ),
         ],
     )  # fmt: skip
+
+
+def camp_scene() -> SceneManifest:
+    """The tiny floor with a fire, a spring one reaches from 3 m away, and what goes with them. The
+    objects start where they are."""
+    return SceneManifest(
+        name="camp",
+        grid=tiny_scene().grid,
+        spawns=tiny_scene().spawns,
+        objects=[
+            ObjectEntity(
+                id="obj_tinder", position=(0.5, 0, 0.5), description="a tinderbox", tool=True,
+                role="tinder",
+            ),
+            ObjectEntity(
+                id="obj_bucket", position=(1.5, 0, 0.5), description="a bucket", tool=True,
+                role="vessel",
+            ),
+            ObjectEntity(
+                id="obj_lantern", position=(2.5, 0, 0.5), description="a lantern", role="light"
+            ),
+            ObjectEntity(id="obj_mug", position=(3.5, 0, 0.5), description="a mug"),
+        ],
+        fixtures=[
+            FixtureEntity(
+                id="fix_fire", kind="fire", position=(1.5, 0, 4.5), description="the campfire",
+                task="Light the campfire",
+            ),
+            FixtureEntity(
+                id="fix_spring", kind="water", position=(8.5, 0, 4.5), description="the spring",
+                radius=3, task="Fill the bucket",
+            ),
+        ],
+        places=[
+            PlaceEntity(
+                id="place_fire", position=(1.5, 0, 4.5), description="the campfire", radius=2,
+                goal=False,
+            )
+        ],
+    )  # fmt: skip

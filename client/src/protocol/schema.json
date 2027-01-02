@@ -353,7 +353,10 @@
           "enum": [
             "open",
             "closed",
-            "locked"
+            "locked",
+            "out",
+            "burning",
+            "flowing"
           ],
           "type": "string"
         }
@@ -372,11 +375,13 @@
           "enum": [
             "player",
             "object",
-            "place"
+            "place",
+            "action"
           ],
           "type": "string"
         },
         "description": {
+          "description": "What to find; for an ``action``, what to do",
           "type": "string"
         },
         "completed": {
@@ -430,7 +435,7 @@
     },
     "InteractMsg": {
       "additionalProperties": false,
-      "description": "Do something with an object, player, place, door or container in range. ``find`` is for\ngoals that only need you to be there. The client says what it offered to the player, so that a\ndoor somebody just opened is not closed by mistake.",
+      "description": "Do something with an object, player, place or fixture in range. ``find`` is for goals that\nonly need you to be there. ``use`` is about what you carry. The client says what it offered to\nthe player, so that a door somebody just opened is not closed by mistake.",
       "properties": {
         "type": {
           "const": "interact",
@@ -499,7 +504,14 @@
             "not_open",
             "locked",
             "doorway_blocked",
-            "cannot_use"
+            "cannot_use",
+            "lit",
+            "lit_carried",
+            "put_out",
+            "filled",
+            "already_burning",
+            "not_burning",
+            "empty"
           ],
           "type": "string"
         },
@@ -512,7 +524,7 @@
               "type": "null"
             }
           ],
-          "description": "The object that changed hands, if any"
+          "description": "The object that changed hands, or that you carry and that changed, if any"
         }
       },
       "required": [
@@ -672,13 +684,29 @@
             }
           ],
           "description": "Id of the open container it lies in"
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "enum": [
+                "lit",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A lantern that is lit, a bucket that is full"
         }
       },
       "required": [
         "id",
         "position",
         "held_by",
-        "inside"
+        "inside",
+        "condition"
       ],
       "title": "ObjectState",
       "type": "object"
@@ -1011,6 +1039,23 @@
             }
           ],
           "description": "What they had to find; null until the round ends"
+        },
+        "goal_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "player",
+                "object",
+                "place",
+                "action"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null until the round ends"
         }
       },
       "required": [
@@ -1018,7 +1063,8 @@
         "name",
         "rank",
         "time_s",
-        "goal"
+        "goal",
+        "goal_kind"
       ],
       "title": "Standing",
       "type": "object"
@@ -1099,8 +1145,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": 8,
-          "default": 8,
+          "const": 9,
+          "default": 9,
           "type": "integer"
         },
         "room_id": {
@@ -1165,7 +1211,7 @@
     },
     "WorldMsg": {
       "additionalProperties": false,
-      "description": "Doors, containers and objects, sent on joining and on every change. Each player gets their\nown: only objects they can see or have seen, where they last saw them. Never what is in a\nclosed container. A client must not show any other object.",
+      "description": "Doors, containers, fires and objects, sent on joining and on every change. Each player gets\ntheir own: only objects they can see or have seen, as they last saw them. Never what is in a\nclosed container. A client must not show any other object.",
       "properties": {
         "type": {
           "const": "world",
@@ -1194,7 +1240,7 @@
       "type": "object"
     }
   },
-  "description": "BOL WebSocket protocol v8. Generated, do not edit.",
+  "description": "BOL WebSocket protocol v9. Generated, do not edit.",
   "properties": {
     "client": {
       "discriminator": {

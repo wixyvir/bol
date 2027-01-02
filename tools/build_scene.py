@@ -24,6 +24,7 @@ from bol.world.scene import (
     FixtureEntity,
     ObjectEntity,
     PlaceEntity,
+    Role,
     SceneEntity,
     SceneManifest,
     SpotEntity,
@@ -123,9 +124,9 @@ def check_reachable(scene: SceneManifest) -> None:
     navigator = Navigator(scene)
     x, _, z = scene.spawns[0].position
     targets: list[tuple[SceneEntity, float]] = [
-        (e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.open_spots, *scene.fixtures)
+        (e, REACH_M) for e in (*scene.spawns, *scene.objects, *scene.open_spots)
     ]
-    targets += [(p, max(p.radius - 0.5, REACH_M)) for p in scene.places]
+    targets += [(e, max((e.radius or 0) - 0.5, REACH_M)) for e in (*scene.places, *scene.fixtures)]
     for entity, within in targets:
         at = (entity.position[0], entity.position[2])
         if navigator.find_path((x, z), at, within) is None:
@@ -154,6 +155,13 @@ def _extras(node: gl.Node) -> dict[str, object]:
 def _text(extras: dict[str, object], name: str) -> str | None:
     value = extras.get(name)
     return value if isinstance(value, str) else None
+
+
+def _role(extras: dict[str, object]) -> Role | None:
+    role = extras.get("role")
+    if role is not None and role not in ("tinder", "light", "vessel"):
+        raise SystemExit(f"unknown role: {role}")
+    return role
 
 
 def door_cells(tris: list[FloatArray], grid: WalkGrid) -> list[tuple[int, int]]:
@@ -188,8 +196,8 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
         elif node_name.startswith("spot_"):
             spots.append(SpotEntity(id=node_name, position=pos, inside=_text(extras, "inside")))
         elif node_name.startswith("fix_"):
-            kind = _text(extras, "kind")
-            if kind not in ("door", "container"):
+            kind, radius = _text(extras, "kind"), extras.get("radius")
+            if kind not in ("door", "container", "fire", "water"):
                 raise SystemExit(f"{node_name} is of an unknown kind: {kind}")
             fixture = FixtureEntity(
                 id=node_name,
@@ -198,6 +206,8 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
                 kind=kind,
                 key=_text(extras, "key"),
                 forced_by=_text(extras, "forced_by"),
+                radius=float(radius) if isinstance(radius, int | float) else None,
+                task=_text(extras, "task") or "",
             )
             parts = [c for c in node.children or [] if gltf.nodes[c].mesh is not None]
             meshes = [mesh_triangles(gltf, gltf.nodes[c].mesh or 0, worlds[c]) for c in parts]
@@ -211,6 +221,7 @@ def build(glb: Path, name: str, cell: float) -> SceneManifest:
                     position=pos,
                     description=description,
                     tool=extras.get("tool") is True,
+                    role=_role(extras),
                 )
             )
         elif node_name.startswith("place_"):

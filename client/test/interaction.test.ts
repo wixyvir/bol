@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nearestTarget, offers, promptLines, type Target, type Thing } from "../src/game/interaction";
+import { fireHint, nearestTarget, offers, promptLines, type Target, type Thing } from "../src/game/interaction";
 
 const key: Target = { id: "obj_key", kind: "object", label: "a key", x: 1, z: 0, range: 2 };
 const ben: Target = { id: "p2", kind: "player", label: "Ben", x: 0, z: 0.5, range: 2 };
@@ -86,6 +86,64 @@ describe("promptLines", () => {
     ]);
     expect(prompt(strongbox, { id: "obj_axe", label: "an axe" })[1]).toBe("R: break open the strongbox with an axe");
     expect(prompt(strongbox, lamp)).toEqual(["The strongbox is locked. It takes a key, or an axe.", "F: drop a lamp"]);
+  });
+});
+
+describe("fire and water", () => {
+  const tinder: Thing = { id: "obj_tinder", label: "a tinderbox", role: "tinder" };
+  const lantern: Thing = { id: "obj_lantern", label: "a lantern", role: "light", condition: null };
+  const lit: Thing = { ...lantern, condition: "lit" };
+  const bucket: Thing = { id: "obj_bucket", label: "a bucket", role: "vessel", condition: null };
+  const full: Thing = { ...bucket, condition: "full" };
+  const out: Target = { ...door, id: "fix_fire", kind: "fire", label: "the campfire", status: "out", task: "Light it" };
+  const burning: Target = { ...out, status: "burning" };
+  const spring: Target = { ...out, id: "fix_spring", kind: "water", label: "the spring", status: "flowing", range: 7 };
+  const wanted = { kind: "action", label: "Light it" } as const;
+  const using = (target: Target, carrying: Thing) =>
+    offers(0, 0, [target], nearestTarget(0, 0, [target], undefined, carrying), carrying).map((o) => `${o.key}: ${o.text}`);
+
+  it("offers with R what comes of using what you carry", () => {
+    expect(using(out, tinder)).toEqual(["R: light the campfire with a tinderbox"]);
+    expect(using(out, lit)).toEqual(["R: light the campfire with a lantern"]);
+    expect(using(burning, lantern)).toEqual(["R: light a lantern at the campfire"]);
+    expect(using(burning, full)).toEqual(["R: put out the campfire with a bucket"]);
+    expect(using(spring, bucket)).toEqual(["R: fill a bucket at the spring"]);
+    expect(using(spring, full)).toEqual(["R: fill a bucket at the spring"]);
+    const lying: Target = { ...key, ...lantern };
+    expect(using(lying, tinder)).toEqual(["E: swap for a lantern", "R: light a lantern with a tinderbox"]);
+  });
+
+  it("offers nothing that would do nothing", () => {
+    for (const [target, carrying] of [
+      [out, lantern],
+      [out, full],
+      [out, lamp],
+      [burning, tinder],
+      [burning, lit],
+      [burning, bucket],
+      [spring, tinder],
+    ] as const) {
+      expect(using(target, carrying)).toEqual([]);
+    }
+    expect(using({ ...key, ...lit }, tinder)).toEqual(["E: swap for a lantern (lit)"]);
+  });
+
+  it("tells what a fire takes, and why it cannot be lit now", () => {
+    const fire = { ...out, litBy: [tinder, lantern] };
+    expect(fireHint(fire, [], undefined)).toBe("The campfire is out. It takes a tinderbox, or a lantern that is lit.");
+    expect(fireHint(fire, offers(0, 0, [fire], undefined, tinder), undefined)).toBeUndefined();
+    expect(fireHint(burning, [], undefined)).toBeUndefined();
+    expect(fireHint(burning, [], wanted)).toContain("burning already");
+    expect(promptLines(undefined, [], full, "The campfire is out.")).toEqual(["The campfire is out.", "F: drop a bucket (full)"]);
+  });
+
+  it("looks into an open strongbox for whoever has to", () => {
+    const open: Target = { ...strongbox, status: "open", task: "Look", content: owl, x: 1 };
+    const goal = { kind: "action", label: "Look" } as const;
+    const target = nearestTarget(0, 0, [key, open], goal);
+    expect(target).toBe(open);
+    expect(offers(0, 0, [open], target, undefined, goal)[0]).toMatchObject({ action: "find", targetId: open.id });
+    expect(offers(0, 0, [open], open, undefined)[0]).toMatchObject({ action: "take", targetId: owl.id });
   });
 });
 

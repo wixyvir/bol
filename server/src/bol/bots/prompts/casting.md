@@ -25,8 +25,8 @@ be the old customs well, where the crews still draw their water.
 
 Then, story: 3 to 5 sentences, as what everybody here knows:
 - the event, named outright in the first sentence, and what may happen today because of it.
-  People here can only talk, go places, carry things, and open and close doors and
-  containers: it takes no more than that;
+  People here can only talk, go places, carry things, open and close doors and containers,
+  light the campfire or a lantern, and fetch water: it takes no more than that;
 - what is at stake for the people who live here;
 - the question that divides them, with at least two sides.
 Do not solve it, name no characters, do not say where any object or person is now, and

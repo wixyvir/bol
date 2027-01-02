@@ -7,7 +7,7 @@
 export type RoundState = "lobby" | "generating" | "playing" | "ended";
 
 /**
- * BOL WebSocket protocol v8. Generated, do not edit.
+ * BOL WebSocket protocol v9. Generated, do not edit.
  */
 export interface Protocol {
   client:
@@ -91,9 +91,9 @@ export interface StartMsg {
   type: "start";
 }
 /**
- * Do something with an object, player, place, door or container in range. ``find`` is for
- * goals that only need you to be there. The client says what it offered to the player, so that a
- * door somebody just opened is not closed by mistake.
+ * Do something with an object, player, place or fixture in range. ``find`` is for goals that
+ * only need you to be there. ``use`` is about what you carry. The client says what it offered to
+ * the player, so that a door somebody just opened is not closed by mistake.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
  * via the `definition` "InteractMsg".
@@ -171,7 +171,7 @@ export interface TalkMsg {
  */
 export interface WelcomeMsg {
   type: "welcome";
-  protocol_version: 8;
+  protocol_version: 9;
   room_id: string;
   player_id: string;
   /**
@@ -261,8 +261,8 @@ export interface SnapshotMsg {
   entities: EntityState[];
 }
 /**
- * Doors, containers and objects, sent on joining and on every change. Each player gets their
- * own: only objects they can see or have seen, where they last saw them. Never what is in a
+ * Doors, containers, fires and objects, sent on joining and on every change. Each player gets
+ * their own: only objects they can see or have seen, as they last saw them. Never what is in a
  * closed container. A client must not show any other object.
  *
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -279,7 +279,7 @@ export interface WorldMsg {
  */
 export interface FixtureState {
   id: string;
-  status: "open" | "closed" | "locked";
+  status: "open" | "closed" | "locked" | "out" | "burning" | "flowing";
 }
 /**
  * This interface was referenced by `Protocol`'s JSON-Schema
@@ -302,6 +302,10 @@ export interface ObjectState {
    * Id of the open container it lies in
    */
   inside: string | null;
+  /**
+   * A lantern that is lit, a bucket that is full
+   */
+  condition: ("lit" | "full") | null;
 }
 /**
  * The client must snap to this pose: its ``move`` was rejected, or a round starts.
@@ -388,6 +392,10 @@ export interface Standing {
    * What they had to find; null until the round ends
    */
   goal: string | null;
+  /**
+   * Null until the round ends
+   */
+  goal_kind: ("player" | "object" | "place" | "action") | null;
 }
 /**
  * Your own secret goal. Never sent to anyone else.
@@ -408,7 +416,10 @@ export interface GoalMsg {
  * via the `definition` "GoalInfo".
  */
 export interface GoalInfo {
-  kind: "player" | "object" | "place";
+  kind: "player" | "object" | "place" | "action";
+  /**
+   * What to find; for an ``action``, what to do
+   */
   description: string;
   completed: boolean;
 }
@@ -447,9 +458,16 @@ export interface InteractionMsg {
     | "not_open"
     | "locked"
     | "doorway_blocked"
-    | "cannot_use";
+    | "cannot_use"
+    | "lit"
+    | "lit_carried"
+    | "put_out"
+    | "filled"
+    | "already_burning"
+    | "not_burning"
+    | "empty";
   /**
-   * The object that changed hands, if any
+   * The object that changed hands, or that you carry and that changed, if any
    */
   object_id: string | null;
 }

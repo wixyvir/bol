@@ -24,7 +24,8 @@ async def test_the_player_walks_up_to_bots_and_asks(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(Room, "step", watched)
     player = await simulate(3, round_s=60)
-    assert player.asked == 3 and len(player.waits) >= 2
+    assert player.asked in (3, 4), "at 0, 20 and 40 s, and perhaps on the very last tick"
+    assert len(player.waits) >= 2
     assert max(math.dist(a, b) for a, b in itertools.pairwise(way)) <= WALK_SPEED / TICK_HZ + 1e-6
     assert len(set(way)) > 20
 

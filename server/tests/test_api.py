@@ -146,7 +146,12 @@ def test_a_newcomer_is_told_of_every_door_and_of_what_they_can_see(client: TestC
     with client.websocket_connect(f"/ws/rooms/{room_id}") as ana:
         ana.send_json({"type": "join", "name": "Ana"})
         world = _next(ana, "world")
-        assert {f["status"] for f in world["fixtures"]} == {"closed", "locked"}
+        assert {f["status"] for f in world["fixtures"]} == {
+            "closed",
+            "locked",
+            "out",
+            "flowing",
+        }
         assert 0 < len(world["objects"]) < 12, "the rest is out of sight or in a container"
 
 

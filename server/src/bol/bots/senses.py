@@ -6,8 +6,8 @@ import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
-from bol.game.room import Player, Room
-from bol.world.fixtures import Fixture, FixtureStatus
+from bol.game.room import Player, Room, WorldObject
+from bol.world.fixtures import Condition, Fixture, FixtureStatus
 
 SIGHT_M = 15.0
 """Same as the distance at which players can read name tags."""
@@ -23,8 +23,11 @@ _VERBS = {
     "closed": ("closes", "closes"),
     "unlocked": ("unlocks", "is unlocked"),
     "forced": ("breaks open", "is broken open"),
+    "lit": ("lights", "starts to burn"),
+    "put_out": ("puts out", "is put out"),
+    "burnt_out": ("", "has burnt down and goes out"),
 }
-"""What somebody does to a door or container, and what it does when nobody is seen to do it."""
+"""What somebody does to a fixture, and what it does when nobody is seen to do it."""
 
 
 @dataclass
@@ -35,6 +38,8 @@ class Sighting:
     visible: bool = False
     inside: str | None = None
     """The container it was seen in."""
+    condition: Condition | None = None
+    fills: int = 0
 
 
 @dataclass
@@ -52,6 +57,18 @@ class Noticed:
     text: str
     object_id: str | None = None
     human_id: str | None = None
+    fixture_id: str | None = None
+
+
+def _sighting(obj: WorldObject) -> Sighting:
+    """Something that lies right in front of the bot."""
+    return Sighting(
+        _flat(obj.position),
+        visible=True,
+        inside=obj.inside,
+        condition=obj.condition,
+        fills=obj.fills,
+    )
 
 
 class Senses:
@@ -66,6 +83,8 @@ class Senses:
         self._object_names = {o.id: o.description or o.id for o in room.scene.objects}
         self._fixture_names = {f.id: f.description or f.id for f in room.scene.fixtures}
         self._places = {p.id: p for p in room.scene.places}
+        self._roles = {o.id: o.role for o in room.scene.objects if o.role is not None}
+        self._water = next((f.id for f in room.scene.fixtures if f.kind == "water"), None)
         self._hidden: dict[str, tuple[float, float]] = {}
         """Where the bot hid objects itself."""
 
@@ -118,6 +137,11 @@ class Senses:
                     noticed.append(gone)
                 continue
             seen.position, seen.held_by, seen.inside = where, obj.held_by, obj.inside
+            before = seen.condition, seen.fills
+            seen.condition, seen.fills = obj.condition, obj.fills
+            # A full bucket filled again is as full as before, but somebody did it.
+            if was_visible and obj.condition and before != (obj.condition, obj.fills):
+                noticed += self._notice_condition(obj.id, obj.condition, obj.held_by)
             if (
                 was_visible
                 and held_before != obj.held_by
@@ -165,8 +189,22 @@ class Senses:
                 if actor and actor.visible
                 else f"{what[0].upper()}{what[1:]} {happens}.",
                 inside,
+                fixture_id=fixture.id,
             )
         ]
+
+    def _notice_condition(
+        self, object_id: str, condition: Condition | None, holder: str | None
+    ) -> list[Noticed]:
+        if holder == self._bot.id:
+            return []
+        what = self._object_names[object_id]
+        if condition == "full":
+            text = f"{self.name_of(holder or '')} fills {what} with water."
+            return [Noticed(text, object_id, fixture_id=self._water)]
+        if holder is None:
+            return [Noticed(f"{what[0].upper()}{what[1:]} is lit.", object_id)]
+        return [Noticed(f"{self.name_of(holder)} lights {what}.", object_id)]
 
     def _notice_gone(self, object_id: str, seen: Sighting) -> Noticed | None:
         """Something is not where the bot saw it last: now it knows that it does not know."""
@@ -190,7 +228,8 @@ class Senses:
         return Noticed(f"{self.name_of(by)} puts {what} in {where}.", object_id)
 
     def _saw_put_away(self, object_id: str, container_id: str, where: tuple[float, float]) -> None:
-        self.objects[object_id] = Sighting(where, inside=container_id)
+        seen = self.objects[object_id]
+        self.objects[object_id] = Sighting(where, inside=container_id, condition=seen.condition)
         self.fixtures[container_id].looked = True
 
     def _notice_approach(self, human: Player, visible: bool) -> list[Noticed]:
@@ -212,9 +251,8 @@ class Senses:
     def hid(self, object_id: str) -> None:
         """The bot just put an object down in its quiet spot, or in a container."""
         obj = self._room.objects[object_id]
-        where = _flat(obj.position)
-        self._hidden[object_id] = where
-        self.objects[object_id] = Sighting(where, visible=True, inside=obj.inside)
+        self._hidden[object_id] = _flat(obj.position)
+        self.objects[object_id] = _sighting(obj)
 
     def look_inside(self, fixture_id: str) -> str | None:
         """The bot stands at an open container: what it holds, if anything."""
@@ -226,8 +264,7 @@ class Senses:
         content = self._room.content_of(fixture_id)
         if content is None:
             return None
-        where = _flat(content.position)
-        self.objects[content.id] = Sighting(where, visible=True, inside=fixture_id)
+        self.objects[content.id] = _sighting(content)
         return content.id
 
     def content_of(self, fixture_id: str) -> str | None:
@@ -280,15 +317,35 @@ class Senses:
         """The id behind what the model wrote: an id, or an unambiguous name.
 
         ``among`` narrows it down to players or objects. Players can pick the name of an object
-        or a place, so a name that fits several things means none of them.
+        or a place, so a name that fits several things means none of them. Only a place and what
+        stands there may share one, such as the campfire: they are in the same spot.
         """
         everything = [*self.players, *self.objects, *self._places, *self.fixtures]
         ids = [*among] if among is not None else everything
         if reference in ids:
             return reference
+        if reference in self._places:
+            matches = [i for i in ids if i in self.fixtures and self._twins(i, reference)]
+            return matches[0] if len(matches) == 1 else None
         wanted = reference.strip().casefold()
         matches = [i for i in ids if self.name_of(i).casefold() == wanted]
+        if len(matches) == 2 and self._twins(*matches):
+            return next(i for i in matches if i in self._places)
         return matches[0] if len(matches) == 1 else None
+
+    def _twins(self, one: str, other: str) -> bool:
+        """Whether these are a place and the fixture it is named after."""
+        return (one in self._places) != (other in self._places) and (
+            (one in self.fixtures) != (other in self.fixtures)
+            and self.name_of(one) == self.name_of(other)
+        )
+
+    def radius_of(self, target_id: str) -> float | None:
+        """How close one has to be to a place or fixture, when it is not just next to it."""
+        if place := self._places.get(target_id):
+            return place.radius
+        fixture = self._room.fixtures.get(target_id)
+        return fixture.entity.radius if fixture else None
 
     def where(self, target_id: str) -> tuple[float, float] | None:
         """Where the bot believes something is; ``None`` when it has no idea."""
@@ -307,7 +364,12 @@ class Senses:
         carried = self._room.held_object(self._bot.id)
         lines = [
             f"You are {self._landmark(me)}. You carry "
-            + (f"{self._object_names[carried.id]} ({carried.id})." if carried else "nothing."),
+            + (
+                f"{self._object_names[carried.id]} ({carried.id})"
+                f"{self._condition(carried.id, carried.condition)}."
+                if carried
+                else "nothing."
+            ),
             "",
             "Players:",
         ]
@@ -331,10 +393,18 @@ class Senses:
                     where = f"in {self._fixture_names[seen.inside]}"
                 if object_id in self._hidden and seen.position == self._hidden[object_id]:
                     where += ", where you hid it"
+            where += self._condition(object_id, seen.condition)
+            if (
+                carried
+                and (self._roles.get(carried.id), self._roles.get(object_id)) == ("tinder", "light")
+                and seen.held_by is None
+                and seen.condition is None
+            ):
+                where += f". Your {_bare(self._object_names[carried.id])} lights it: call use"
             lines.append(f"- {self._object_names[object_id]} ({object_id}): {where}")
         if self.fixtures:
             lines += ["", "Things here:"]
-            lines += [self._fixture_line(f, carried and carried.id) for f in self.fixtures]
+            lines += [self._fixture_line(f, carried) for f in self.fixtures]
         lines += ["", "Places:"]
         for place_id, place in self._places.items():
             away = self.distance(_flat(place.position))
@@ -344,10 +414,55 @@ class Senses:
             )
         return "\n".join(lines)
 
-    def _fixture_line(self, fixture_id: str, carried: str | None) -> str:
+    def _condition(self, object_id: str, condition: Condition | None) -> str:
+        """Spelled out either way: small models act on what they read."""
+        match self._roles.get(object_id):
+            case "light":
+                return ", lit" if condition == "lit" else ", not lit"
+            case "vessel":
+                return ", full of water" if condition == "full" else ", empty"
+            case _:
+                return ""
+
+    def _fire_or_water(self, fixture_id: str, carried: WorldObject | None) -> str:
+        """The state of a fire or of water, and what the bot can do with what it carries. It is
+        not offered to undo what it did itself, or it would go on forever."""
+        seen, entity = self.fixtures[fixture_id], self._room.fixtures[fixture_id].entity
+        role = self._roles.get(carried.id) if carried else None
+        condition = carried.condition if carried else None
+        your = f"Your {_bare(self._object_names[carried.id])}" if carried else ""
+        if entity.kind == "water":
+            can_fill = role == "vessel" and condition != "full"
+            return "always flowing" + (
+                f". {your} can be filled there: call use" if can_fill else ""
+            )
+        state = seen.status if seen.visible else f"{seen.status} when you last saw it"
+        if seen.status == "burning":
+            if role == "vessel" and condition == "full" and not self._lit_it(fixture_id):
+                return f"{state}. {your} puts it out: call use"
+            if role == "light" and condition != "lit":
+                return f"{state}. {your} can be lit there: call use"
+            return state
+        if role == "tinder" or (role == "light" and condition == "lit"):
+            doused = self._room.fixtures[fixture_id].last_change == ("put_out", self._bot.id)
+            return state if doused else f"{state}. {your} lights it: call use"
+        tinder = [self._object_names[i] for i, r in self._roles.items() if r == "tinder"]
+        lights = [
+            f"{self._object_names[i]} that is lit" for i, r in self._roles.items() if r == "light"
+        ]
+        return f"{state}. It takes {', or '.join([*tinder, *lights])}"
+
+    def _lit_it(self, fixture_id: str) -> bool:
+        return self._room.fixtures[fixture_id].last_change == ("lit", self._bot.id)
+
+    def _fixture_line(self, fixture_id: str, carried: WorldObject | None) -> str:
         entity = self._room.fixtures[fixture_id].entity
         seen = self.fixtures[fixture_id]
         point = _flat(entity.position)
+        away = f"{self.distance(point):.0f} m away, {self._landmark(point)}"
+        line = f"- {self._fixture_names[fixture_id]} ({fixture_id}): {away}, "
+        if not entity.opens:
+            return line + self._fire_or_water(fixture_id, carried)
         state: str = seen.status
         if entity.kind == "container":
             inside = self.content_of(fixture_id)
@@ -361,12 +476,11 @@ class Senses:
                 state += ", you do not know what is inside"
         if seen.status == "locked":
             tools = [t for t in (entity.key, entity.forced_by) if t is not None]
-            if carried in tools:
-                state += f". Your {_bare(self._object_names[carried])} opens it: call use"
+            if carried and carried.id in tools:
+                state += f". Your {_bare(self._object_names[carried.id])} opens it: call use"
             else:
                 state += ". It takes " + ", or ".join(self._object_names[t] for t in tools)
-        away = f"{self.distance(point):.0f} m away, {self._landmark(point)}"
-        return f"- {self._fixture_names[fixture_id]} ({fixture_id}): {away}, {state}"
+        return line + state
 
     def _whereabouts(self, seen: Sighting) -> str:
         if seen.position is None:
