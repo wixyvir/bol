@@ -2,7 +2,7 @@ import "./style.css";
 import { Game } from "./game/game";
 import { resumeToken } from "./net/resume";
 import { NavigationGuard, parseRoute } from "./router";
-import { joinScreen, landingScreen, messageScreen, type NewRoom } from "./ui/screens";
+import { joinScreen, landingScreen, messageScreen, type NewRoom, WrongPasswordError } from "./ui/screens";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const nav = new NavigationGuard();
@@ -18,16 +18,24 @@ function leaveGame(): void {
   game = undefined;
 }
 
-async function createRoom(room: NewRoom): Promise<void> {
+async function createRoom(room: NewRoom, password: string): Promise<void> {
   const resp = await fetch("/api/rooms", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(room),
+    body: JSON.stringify({ ...room, password }),
   });
+  if (resp.status === 403) throw new WrongPasswordError();
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const { path } = (await resp.json()) as { path: string };
   history.pushState(null, "", path);
   await route();
+}
+
+async function enterLanding(token: number): Promise<void> {
+  const resp = await fetch("/api/config");
+  if (!resp.ok) throw new Error(`the server answered HTTP ${resp.status}`);
+  const config = (await resp.json()) as { needs_password: boolean };
+  if (nav.isCurrent(token)) show(landingScreen(config.needs_password, createRoom));
 }
 
 async function enterRoom(roomId: string, token: number): Promise<void> {
@@ -73,7 +81,7 @@ async function route(): Promise<void> {
   const target = parseRoute(location.pathname);
   try {
     if (target.kind === "room") await enterRoom(target.roomId, token);
-    else show(landingScreen(createRoom));
+    else await enterLanding(token);
   } catch (e) {
     if (nav.isCurrent(token)) showError(e);
   }

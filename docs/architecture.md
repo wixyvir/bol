@@ -263,8 +263,8 @@ talking on separately, and both start off. Other differences from the plan above
   French when it was named, although the docs list it.
 - Mistral lists voices that its model refuses (2 of 7 French ones on 2026-12-30). A bot that gets one
   is given another, and the server does not try the refused one again until it restarts.
-- Anybody with the address can open a room, so transcription has a budget for the whole server
-  (`VOICE_TALK_MINUTES_PER_HOUR`, 120 by default). One room can use half of it, a quarter of it can be
+- Anybody with the address can open a room, unless `BOL_ROOM_PASSWORD` is set, so transcription has
+  a budget for the whole server (`VOICE_TALK_MINUTES_PER_HOUR`, 120 by default). One room can use half of it, a quarter of it can be
   used in a burst, and 20 people can talk at once. Beyond that, players are asked to type.
 - Names of players and bots are given to the transcriber, because saying a name is how to call a bot.
 - Limits: 20 s per talk, audio no faster than real time, 400 characters.

@@ -147,6 +147,19 @@ docker run --rm -p 8000:8000 --env-file server/.env \
 In production put the container behind a TLS proxy; see [Caddyfile.example](Caddyfile.example).
 Settings are environment variables prefixed with `BOL_` (see [.env.example](.env.example)).
 
+### Password for creating rooms
+
+Anyone who can reach the server can create rooms, and bots and voice are paid by whoever runs it. On a
+public address, set one password for the whole server and give it to the people who may host:
+
+```bash
+BOL_ROOM_PASSWORD=a-long-random-password
+```
+
+The landing page then asks for it. Joining never does: the room link is enough. Leave it empty, the
+default, to turn it off. Changing it takes a restart. The password travels as typed, so use HTTPS, and
+make it long (`openssl rand -base64 18`): the server does not limit how often somebody can guess.
+
 ## Development
 
 ```bash
@@ -204,7 +217,8 @@ The second one refuses a scene where something cannot be reached on foot. Then t
 
 ## How it works
 
-- `POST /api/rooms` creates an in-memory room with a short id; the share link is `/r/{id}`.
+- `POST /api/rooms` creates an in-memory room with a short id; the share link is `/r/{id}`. With
+  `BOL_ROOM_PASSWORD` set it wants that `password`; `GET /api/config` tells the landing page to ask.
 - The browser opens `WS /ws/rooms/{id}` and sends `join`; the server answers `welcome`
   (your id, spawn point, players) and tells the others `player_joined`.
 - Each client moves its own avatar locally for instant feel and sends `move` at 20 Hz.

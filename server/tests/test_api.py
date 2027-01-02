@@ -3,6 +3,7 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
@@ -67,6 +68,38 @@ def test_a_room_has_a_language_and_a_context(client: TestClient) -> None:
 )
 def test_bad_room_settings_are_refused(client: TestClient, new: dict[str, str]) -> None:
     assert client.post("/api/rooms", json=new).status_code == 422
+
+
+def test_anyone_can_create_a_room_without_a_server_password(client: TestClient) -> None:
+    assert client.get("/api/config").json() == {"needs_password": False}
+    assert client.post("/api/rooms", json={"password": "whatever"}).status_code == 201
+
+
+def test_the_server_password_guards_creating_rooms_only(settings: Settings) -> None:
+    locked = settings.model_copy(update={"room_password": SecretStr("sésame")})
+    with TestClient(create_app(locked)) as client:
+        assert client.get("/api/config").json() == {"needs_password": True}
+        assert client.post("/api/rooms").status_code == 403
+        for wrong in ("", "sesame", "sésame ", "SÉSAME"):
+            assert client.post("/api/rooms", json={"password": wrong}).status_code == 403
+        surrogate = b'{"password": "\\ud800"}'  # valid JSON, but not text that can be encoded
+        assert client.post("/api/rooms", content=surrogate).status_code == 422
+        assert client.get("/healthz").json()["rooms"] == 0
+
+        created = client.post("/api/rooms", json={"language": "fr", "password": "sésame"})
+        assert created.status_code == 201
+        room_id = created.json()["room_id"]
+        assert "password" not in client.get(f"/api/rooms/{room_id}").json()
+        with client.websocket_connect(f"/ws/rooms/{room_id}") as ws:  # the link is enough
+            ws.send_json({"type": "join", "name": "Ana"})
+            assert _next(ws, "welcome")
+
+
+def test_the_server_password_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BOL_ROOM_PASSWORD", "sesame")
+    settings = Settings()
+    assert settings.room_password.get_secret_value() == "sesame"
+    assert "sesame" not in repr(settings)
 
 
 def test_scene_names_come_in_the_language_of_the_room(client: TestClient) -> None:
