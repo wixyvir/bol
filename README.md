@@ -240,6 +240,9 @@ The second one refuses a scene where something cannot be reached on foot. Then t
   characters who each have a part in it and a tie to another, which both know about; then the bots join and the timer
   starts. Each guards a secret: something a human is looking for, a decoy, or,
   for about half of them, an aim of its own. They are never told what players look for.
+- Only some bots lie. One in three is honest, one in three evasive (it dodges, but does not lie) and
+  one in three deceitful. The server draws this, and the model writes each character to fit. Only
+  characters the host describes are as honest as the model finds fitting.
 - A bot's body follows its plan on every tick (walk, follow, fetch, give...); its mind asks the
   model only when something happens. A human who talks to a bot stops it and goes before every
   other call. You talk to a bot by standing next to it or saying its name.

@@ -9,7 +9,7 @@ from bol.bots.bot import Bot
 from bol.bots.casting import Cast, invent_cast
 from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.floor import Floor
-from bol.bots.personality import pick_personalities
+from bol.bots.personality import draw_honesty, pick_personalities
 from bol.game.goals import Goal
 from bol.game.room import Room
 from bol.game.settings import MAX_BOTS
@@ -122,7 +122,8 @@ class BotCrew:
             )
         except Exception:  # the round must start all the same
             log.exception("room %s: casting failed", room.id)
-            cast = Cast(pick_personalities(len(self._secrets), self._rng, players), invented=0)
+            honesty = draw_honesty(len(self._secrets), self._rng)
+            cast = Cast(pick_personalities(honesty, self._rng, players), invented=0)
         self._casting = None
         self._earlier += [f"{p.name}, {p.role}" for p in cast.personalities]
         del self._earlier[:-MAX_EARLIER]

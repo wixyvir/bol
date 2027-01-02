@@ -3,6 +3,7 @@
 import asyncio
 import json
 import random
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, get_args
@@ -11,7 +12,7 @@ import pytest
 
 from bol.bots.casting import invent_cast
 from bol.bots.counter_goals import CounterGoal
-from bol.bots.personality import written_personalities
+from bol.bots.personality import Personality, pick_personalities, written_personalities
 from bol.bots.prompts import lost_thread, mood
 from bol.game.goals import Goal
 from bol.game.settings import GameSettings, Language, RoomTheme, Tone
@@ -594,3 +595,60 @@ async def test_bots_leave_players_alone_who_are_talking_to_another(busy: bool) -
 async def _settle() -> None:
     for _ in range(20):
         await asyncio.sleep(0)
+
+
+# ---------------------------------------------------------------------- honesty
+
+
+async def cast_of(
+    count: int, call: ToolCall | None, seed: int, settings: GameSettings | None = None
+) -> tuple[list[Personality], list[str]]:
+    """The cast, and how honest each line of the brief asked its character to be."""
+    llm = ScriptedLLM()
+    llm.cast = call
+    secrets = [CounterGoal("gossip", f"b{n}", f"Secret number {n}.") for n in range(count)]
+    cast = await invent_cast(
+        LLMScheduler(llm, 1, 5),
+        secrets,
+        settings or GameSettings(),
+        RoomTheme(),
+        "",
+        random.Random(seed),
+    )
+    asked = re.findall(r"Honesty: (.+?)\. Secret aim", llm.castings[0].user)
+    return cast.personalities, asked
+
+
+@pytest.mark.parametrize("seed", range(5))
+async def test_the_model_cannot_make_everyone_a_liar(seed: int) -> None:
+    call = cast_call(*(character(n + 1, f"Liar{n}", honesty="deceitful") for n in range(10)))
+    cast, asked = await cast_of(10, call, seed)
+    assert [p.name for p in cast] == [f"Liar{n}" for n in range(10)], "nobody is replaced for it"
+    assert [p.honesty for p in cast] == asked
+    assert asked.count("deceitful") in (3, 4)
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("count", [1, 3, 10])
+async def test_written_characters_are_as_honest_as_drawn(count: int, seed: int) -> None:
+    cast, asked = await cast_of(count, None, seed)
+    assert [p.honesty for p in cast] == asked
+    assert all(p in written_personalities() for p in cast), "none had to change for it"
+    assert len({p.name for p in cast}) == count
+
+
+async def test_an_idea_from_the_host_may_be_a_liar() -> None:
+    settings = GameSettings(characters=("a born liar", "a con man", "a cheat"))
+    call = cast_call(*(character(n + 1, f"Liar{n}", honesty="deceitful") for n in range(3)))
+    cast, asked = await cast_of(3, call, 1, settings)
+    assert asked == ["whatever suits the idea"] * 3
+    assert [p.honesty for p in cast] == ["deceitful"] * 3
+
+
+def test_written_characters_come_back_rather_than_be_less_honest() -> None:
+    honest = [p.name for p in written_personalities() if p.honesty == "honest"]
+    rng = random.Random(1)
+    assert pick_personalities(["honest"], rng, earlier=honest)[0].name in honest
+    assert pick_personalities(["honest"], rng, honest[1:], honest)[0].name == honest[0]
+    other = pick_personalities(["honest"], rng, honest)[0]
+    assert other.name not in honest and other.honesty == "honest"

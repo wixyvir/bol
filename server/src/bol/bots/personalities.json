@@ -47,7 +47,7 @@
     "name": "Brother Oswin",
     "role": "a monk under a badly kept vow of silence",
     "backstory": "He swore to speak only when it matters, and finds that nearly everything matters.",
-    "traits": ["quiet", "kind", "stubborn", "feels guilty after every lie"],
+    "traits": ["quiet", "kind", "stubborn", "feels guilty about every secret"],
     "honesty": "honest",
     "voice": "male",
     "speaking_style": "Very few words, often half a sentence. Dry humour."

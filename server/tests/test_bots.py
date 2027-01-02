@@ -16,7 +16,7 @@ from bol.bots.bot import Bot
 from bol.bots.counter_goals import CounterGoal, assign_counter_goals
 from bol.bots.crew import BotCrew, BotService
 from bol.bots.memory import KEEP_RECENT, SUMMARIZE_ABOVE, Memory
-from bol.bots.personality import pick_personalities, written_personalities
+from bol.bots.personality import draw_honesty, pick_personalities, written_personalities
 from bol.bots.prompts import lost_thread
 from bol.config import REPO_ROOT
 from bol.game.goals import Goal
@@ -597,7 +597,9 @@ def test_the_written_cast() -> None:
     cast = written_personalities()
     assert len({p.name for p in cast}) == len(cast) >= 3
     assert {p.honesty for p in cast} == {"honest", "evasive", "deceitful"}
-    picked = pick_personalities(len(cast) + 2, random.Random(1))
+    honesty = draw_honesty(len(cast) + 2, random.Random(1))
+    picked = pick_personalities(honesty, random.Random(1))
+    assert [p.honesty for p in picked] == honesty
     assert len(picked) == len(cast) + 2
     assert len({p.name for p in picked}) == len(cast)
 

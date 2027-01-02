@@ -26,7 +26,7 @@ you, this place is simply where you live.
 $counter_goal
 $motive
 $honesty
-This is what you want, not what you talk about. Pursue it with patience and cunning: most of your
+This is what you want, not what you talk about. Pursue it with patience and skill: most of your
 lines have nothing to do with it, and when you do try something, it is something new. Someone who
 hears the same push twice knows your secret.
 

@@ -13,7 +13,7 @@ from bol.game.settings import Language, RoomTheme, Tone
 _HONESTY = {
     "honest": "But you are honest: you never lie, not even for your secret. You may refuse to "
     "answer, and if someone is kind or insists, you let a hint slip.",
-    "evasive": "You avoid outright lies. You dodge, change the subject and answer beside the "
+    "evasive": "You never lie outright. You dodge, change the subject and answer beside the "
     "point, and you give in a little to people you like.",
     "deceitful": "You lie easily and convincingly to protect your secret: false directions, "
     "invented stories, fake help. If you are caught, you invent something better.",
