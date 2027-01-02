@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Any, Literal, cast, get_args
+from typing import Any, Literal, cast
 
 from pydantic import (
     BaseModel,
@@ -22,7 +22,13 @@ from pydantic import (
 )
 
 from bol.bots.counter_goals import CounterGoal
-from bol.bots.personality import Personality, mentions, pick_personalities
+from bol.bots.personality import (
+    Honesty,
+    Personality,
+    draw_honesty,
+    mentions,
+    pick_personalities,
+)
 from bol.bots.prompts import casting_prompt, sparks
 from bol.game.settings import GameSettings, RoomTheme
 from bol.llm.client import LLMError, LLMReply, LLMRequest
@@ -31,7 +37,6 @@ from bol.llm.scheduler import LLMScheduler
 log = logging.getLogger(__name__)
 
 TOOL_NAME = "cast"
-Honesty = Literal["honest", "evasive", "deceitful"]
 
 TOKENS_BASE = 6000
 TOKENS_PER_CHARACTER = 900
@@ -170,6 +175,10 @@ async def invent_cast(
     """A character for each secret. ``avoid`` lists earlier characters, as "name, role",
     ``players`` the names of the humans, which no character may take, and ``things`` the objects
     the story can be about."""
+    drawn = draw_honesty(len(secrets), rng)
+    # Ideas go to random slots, so the host cannot tell what their own characters hide.
+    slots = rng.sample(range(len(secrets)), min(len(settings.characters), len(secrets)))
+    ideas = dict(zip(slots, settings.characters, strict=False))
     request = LLMRequest(
         system=casting_prompt(
             scene,
@@ -180,7 +189,7 @@ async def invent_cast(
             earlier_stories,
             things,
         ),
-        user=_brief(secrets, settings.characters, rng),
+        user=_brief(secrets, drawn, ideas),
         tools=(TOOL,),
         tags={**(tags or {}), "trigger": "casting"},
         max_tokens=TOKENS_BASE + TOKENS_PER_CHARACTER * len(secrets),
@@ -200,13 +209,17 @@ async def invent_cast(
             log.warning("the cast came without a story")
     except LLMError as e:
         log.warning("no new characters from the model: %s", e)
+    for n in found.keys() - ideas.keys():  # the draw decides who may lie, not the model
+        if found[n].honesty != drawn[n]:
+            log.info("%s was written %s, not %s", found[n].name, found[n].honesty, drawn[n])
+            found[n] = found[n].model_copy(update={"honesty": drawn[n]})
     missing = [n for n in range(len(secrets)) if n not in found]
     if missing:
         log.warning("%d of %d characters are written ones", len(missing), len(secrets))
-        names = [p.name for p in found.values()] + [a.split(",")[0] for a in avoid]
-        names += players
-        spare = pick_personalities(len(missing), rng, names)
-        found |= {n: spare.pop() for n in missing}
+        earlier = [a.split(",")[0] for a in avoid]
+        taken = [*players, *(p.name for p in found.values())]
+        spare = pick_personalities([drawn[n] for n in missing], rng, taken, earlier)
+        found |= dict(zip(missing, spare, strict=True))
     everyone = [found[n] for n in range(len(secrets))]
     return Cast(_tied(everyone, other_sides), len(everyone) - len(missing), story)
 
@@ -249,22 +262,18 @@ def _same_matter(a: str, b: str) -> bool:
     return SequenceMatcher(None, a.casefold(), b.casefold()).ratio() >= SAME_MATTER
 
 
-def _brief(secrets: Sequence[CounterGoal], ideas: Sequence[str], rng: random.Random) -> str:
-    """The numbered lines. Honesty is drawn here, because models left alone keep writing the same
+def _brief(
+    secrets: Sequence[CounterGoal], drawn: Sequence[Honesty], ideas: Mapping[int, str]
+) -> str:
+    """The numbered lines. Honesty is drawn, because models left alone keep writing the same
     few characters. Only an idea from the host goes first: "a born liar" cannot be drawn honest."""
-    honesty: list[Honesty] = []
-    while len(honesty) < len(secrets):
-        honesty += rng.sample(get_args(Honesty), 3)
-    # Ideas go to random slots, so the host cannot tell what their own characters hide.
-    slots = rng.sample(range(len(secrets)), min(len(ideas), len(secrets)))
-    idea_for = dict(zip(slots, ideas, strict=False))
     lines: list[str] = []
     for n, secret in enumerate(secrets):
-        if n in idea_for:
-            idea = f"Idea from the host: {json.dumps(idea_for[n], ensure_ascii=False)}. "
+        if n in ideas:
+            idea = f"Idea from the host: {json.dumps(ideas[n], ensure_ascii=False)}. "
             honest = "whatever suits the idea"
         else:
-            idea, honest = "", honesty[n]
+            idea, honest = "", drawn[n]
         lines.append(f"{n + 1}. {idea}Honesty: {honest}. Secret aim: {secret.text}")
     return "\n".join(lines)
 

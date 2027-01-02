@@ -40,6 +40,8 @@ $earlier_stories
   Write the texts there only, without drafting or checking them first: a whole room is waiting.
 - Each line gives a secret aim, how honest the character is, and sometimes an idea from
   the host, which you must respect and fit into the story.
+- Only a deceitful character lies. An honest one never does, and an evasive one dodges instead:
+  nothing in their role, backstory, traits, motive or way of talking makes them a liar.
 - Each has their own part in the story: what it did to them, what they stand to win or lose, and
   which side they are on. Spread them over the sides. Someone who would be the same person in
   another story does not belong in this one.

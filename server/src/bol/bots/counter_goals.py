@@ -4,6 +4,9 @@ Pure Python, like the humans' goals. Bots are told what to protect, never that s
 looking for it or who: this module is only given the goals, not their owners. Some guard
 something nobody needs, so what a bot guards proves nothing. The others have affairs of their own,
 or a round would be about nothing but hiding things.
+
+Any bot can get any of them, so they ask for discretion, never for a lie: whether a bot may lie is
+up to its honesty alone.
 """
 
 import itertools
@@ -53,7 +56,7 @@ def _counter(goal: Goal) -> CounterGoal:
                 "mislead_place",
                 goal.target_id,
                 f"You do not want people at {what} ({goal.target_id}). Keep them away from it: "
-                "send them somewhere else, or keep them busy.",
+                "suggest somewhere else to go, or keep them busy.",
             )
         case "player":
             return CounterGoal(
@@ -78,7 +81,7 @@ def _gossip(bot_id: str) -> CounterGoal:
         "gossip",
         bot_id,
         "You want to know what everyone is really after. Get people to tell you, trade what you "
-        "hear for more, and never admit that you are collecting it.",
+        "hear for more, and keep it to yourself that you are collecting it.",
     )
 
 
@@ -87,7 +90,7 @@ def _collector(bot_id: str) -> CounterGoal:
         "collector",
         bot_id,
         "You want to have held every object in this place at least once. Talk people out of what "
-        "they carry, and do not let on that it is a collection.",
+        "they carry, and keep it to yourself that it is a collection.",
     )
 
 
@@ -96,7 +99,8 @@ def _gather(bot_id: str) -> CounterGoal:
         "gather",
         bot_id,
         "You are sure that something is about to happen, and you want as many people as you can "
-        "in one spot of your choice when it does. Bring them there under some pretext.",
+        "in one spot of your choice when it does. Bring them there, and keep your "
+        "reason to yourself.",
     )
 
 
@@ -105,7 +109,7 @@ def _matchmaker(bot_id: str) -> CounterGoal:
         "matchmaker",
         bot_id,
         "You have decided that two people here belong together, as friends, rivals or more. Pick "
-        "them, and get them to talk to each other without noticing that it is your doing.",
+        "them, get them to talk to each other, and keep it to yourself that it is your plan.",
     )
 
 
