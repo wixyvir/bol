@@ -101,6 +101,7 @@ def settings(tmp_path: Path) -> Settings:
         assets_dir=REPO_ROOT / "assets",
         client_dist_dir=tmp_path / "no-client",
         max_humans=2,
+        room_password=SecretStr(""),  # nor their password
         tick_hz=20,
         llm=LLMSettings(api_key=SecretStr("")),  # never the developer's own key
         voice=VoiceSettings(api_key=SecretStr("")),

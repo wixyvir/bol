@@ -6,6 +6,9 @@ const port = Number(process.env.BOL_E2E_PORT ?? 8123);
 /** A second server whose rounds have bots and voice, driven by tools/fake_llm.py. */
 export const botsPort = port + 1;
 const fakeLlmPort = port + 2;
+/** A third one that asks for a password to create a room. */
+export const lockedPort = port + 3;
+export const roomPassword = "open sesame";
 
 export default defineConfig({
   testDir: "e2e",
@@ -37,7 +40,14 @@ export default defineConfig({
       command: "uv run --project ../server bol-server",
       url: `http://127.0.0.1:${port}/healthz`,
       // An empty key beats a real one in a developer's .env: no bots, no paid calls.
-      env: { BOL_PORT: String(port), LLM_API_KEY: "", VOICE_API_KEY: "" },
+      env: { BOL_PORT: String(port), LLM_API_KEY: "", VOICE_API_KEY: "", BOL_ROOM_PASSWORD: "" },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "uv run --project ../server bol-server",
+      url: `http://127.0.0.1:${lockedPort}/healthz`,
+      env: { BOL_PORT: String(lockedPort), LLM_API_KEY: "", VOICE_API_KEY: "", BOL_ROOM_PASSWORD: roomPassword },
       reuseExistingServer: false,
       timeout: 60_000,
     },
@@ -53,6 +63,7 @@ export default defineConfig({
       url: `http://127.0.0.1:${botsPort}/healthz`,
       env: {
         BOL_PORT: String(botsPort),
+        BOL_ROOM_PASSWORD: "",
         BOL_BOT_COUNT: "3",
         BOL_BOT_DEBUG: "true",
         BOL_CHAT_RADIUS: "60", // so the test can talk to a bot wherever it wanders

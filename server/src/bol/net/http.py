@@ -1,9 +1,12 @@
 """HTTP API: room creation and lookup, health check."""
 
+import secrets
+
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretStr
 
+from bol.config import Settings
 from bol.game.ids import is_valid_room_id
 from bol.game.manager import RoomManager, TooManyRoomsError
 from bol.game.settings import Language, RoomTheme
@@ -19,6 +22,13 @@ class NewRoom(BaseModel):
 
     language: Language = "en"
     context: RoomContext = ""
+    password: SecretStr = SecretStr("")
+    """Ignored when the server has no ``BOL_ROOM_PASSWORD``."""
+
+
+class ServerConfig(BaseModel):
+    needs_password: bool
+    """Creating a room takes the server's password."""
 
 
 class RoomCreated(BaseModel):
@@ -39,14 +49,31 @@ def _rooms(request: Request) -> RoomManager:
     return request.app.state.rooms
 
 
+def _room_password(request: Request) -> str:
+    settings: Settings = request.app.state.settings
+    return settings.room_password.get_secret_value()
+
+
 @router.get("/healthz")
 async def healthz(request: Request) -> dict[str, int | str]:
     return {"status": "ok", "rooms": len(_rooms(request))}
 
 
+@router.get("/api/config")
+async def get_config(request: Request) -> ServerConfig:
+    """What the landing page has to know before it asks for a room."""
+    return ServerConfig(needs_password=bool(_room_password(request)))
+
+
 @router.post("/api/rooms", status_code=status.HTTP_201_CREATED)
 async def create_room(request: Request, new: NewRoom | None = None) -> RoomCreated:
     new = new or NewRoom()
+    password = _room_password(request)
+    # As bytes: compare_digest refuses text that is not ASCII.
+    if password and not secrets.compare_digest(
+        new.password.get_secret_value().encode(), password.encode()
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
     try:
         room = _rooms(request).create(RoomTheme(new.language, new.context))
     except TooManyRoomsError as e:

@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     client_dist_dir: Path = REPO_ROOT / "client" / "dist"
     """Built client bundle. Served by the API server when present (production)."""
 
+    room_password: SecretStr = SecretStr("")
+    """Asked to create a room, never to join one. Empty: anyone who reaches the server can."""
+
     tick_hz: int = Field(default=20, ge=1, le=60)
     max_humans: int = Field(default=5, ge=1)
 

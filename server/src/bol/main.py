@@ -64,6 +64,10 @@ def create_app(
         app.state.rooms = rooms
         app.state.settings = settings
         rooms.start()
+        log.info(
+            "rooms: %s can create one",
+            "only people with the password" if settings.room_password else "anyone",
+        )
         log.info("BOL %s ready, scene %r", __version__, scene.name)
         yield
         await rooms.shutdown()
