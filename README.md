@@ -144,6 +144,18 @@ docker run --rm -p 8000:8000 --env-file server/.env \
   -v bol-data:/data -e LLM_LOG_PATH=/data/bots.sqlite bol  # and with their call log
 ```
 
+CI publishes the production image (linux/amd64) to the GitHub Container Registry once every check passes:
+
+```bash
+docker run --rm -p 8000:8000 --env-file server/.env ghcr.io/wixyvir/bol:latest
+```
+
+| Tag | Published when |
+|---|---|
+| `latest` | `main` changes |
+| `sha-<full commit>` | `main` changes or a version is tagged; use it to pin a deployment or roll back |
+| `1.2.3`, `1.2` | the Git tag `v1.2.3` is pushed |
+
 In production put the container behind a TLS proxy; see [Caddyfile.example](Caddyfile.example).
 Settings are environment variables prefixed with `BOL_` (see [.env.example](.env.example)).
 
