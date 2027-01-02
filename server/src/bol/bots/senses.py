@@ -39,6 +39,7 @@ class Sighting:
     inside: str | None = None
     """The container it was seen in."""
     condition: Condition | None = None
+    fills: int = 0
 
 
 @dataclass
@@ -57,6 +58,17 @@ class Noticed:
     object_id: str | None = None
     human_id: str | None = None
     fixture_id: str | None = None
+
+
+def _sighting(obj: WorldObject) -> Sighting:
+    """Something that lies right in front of the bot."""
+    return Sighting(
+        _flat(obj.position),
+        visible=True,
+        inside=obj.inside,
+        condition=obj.condition,
+        fills=obj.fills,
+    )
 
 
 class Senses:
@@ -125,8 +137,10 @@ class Senses:
                     noticed.append(gone)
                 continue
             seen.position, seen.held_by, seen.inside = where, obj.held_by, obj.inside
-            before, seen.condition = seen.condition, obj.condition
-            if was_visible and obj.condition not in (before, None):
+            before = seen.condition, seen.fills
+            seen.condition, seen.fills = obj.condition, obj.fills
+            # A full bucket filled again is as full as before, but somebody did it.
+            if was_visible and obj.condition and before != (obj.condition, obj.fills):
                 noticed += self._notice_condition(obj.id, obj.condition, obj.held_by)
             if (
                 was_visible
@@ -214,7 +228,8 @@ class Senses:
         return Noticed(f"{self.name_of(by)} puts {what} in {where}.", object_id)
 
     def _saw_put_away(self, object_id: str, container_id: str, where: tuple[float, float]) -> None:
-        self.objects[object_id] = Sighting(where, inside=container_id)
+        seen = self.objects[object_id]
+        self.objects[object_id] = Sighting(where, inside=container_id, condition=seen.condition)
         self.fixtures[container_id].looked = True
 
     def _notice_approach(self, human: Player, visible: bool) -> list[Noticed]:
@@ -236,9 +251,8 @@ class Senses:
     def hid(self, object_id: str) -> None:
         """The bot just put an object down in its quiet spot, or in a container."""
         obj = self._room.objects[object_id]
-        where = _flat(obj.position)
-        self._hidden[object_id] = where
-        self.objects[object_id] = Sighting(where, visible=True, inside=obj.inside)
+        self._hidden[object_id] = _flat(obj.position)
+        self.objects[object_id] = _sighting(obj)
 
     def look_inside(self, fixture_id: str) -> str | None:
         """The bot stands at an open container: what it holds, if anything."""
@@ -250,8 +264,7 @@ class Senses:
         content = self._room.content_of(fixture_id)
         if content is None:
             return None
-        where = _flat(content.position)
-        self.objects[content.id] = Sighting(where, visible=True, inside=fixture_id)
+        self.objects[content.id] = _sighting(content)
         return content.id
 
     def content_of(self, fixture_id: str) -> str | None:

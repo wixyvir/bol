@@ -12,7 +12,7 @@ from bol.net.protocol import GoalMsg, InteractionMsg, RoundMsg, WorldMsg
 from bol.world.fixtures import BURN_S, Condition
 from bol.world.scene import SceneManifest, load_manifest
 
-from .conftest import camp_scene, tiny_scene
+from .conftest import cabin_scene, camp_scene, tiny_scene
 from .test_bots import call
 from .test_bots_at_home import Home
 from .test_fixtures import Cabin
@@ -144,6 +144,20 @@ def test_players_are_told_what_burns_and_what_is_full() -> None:
     c.room.start_round(c.ana.id)
     assert set(told().values()) == {None}, "every round starts anew"
     assert c.fire == "out"
+
+
+def test_the_lantern_stays_lit_until_the_round_ends() -> None:
+    c = Camp()
+    c.room.start_round(c.ana.id)
+    c.carry("obj_lantern", "lit")
+    c.carry("obj_bucket", "full")
+    c.clock.advance(599)
+    c.world()
+    assert c.condition("obj_lantern") == "lit"
+    c.clock.advance(1)
+    c.world()
+    told = {o.id: o.condition for o in c.out.of_type(WorldMsg)[-1].objects}
+    assert (told["obj_lantern"], told["obj_bucket"]) == (None, "full")
 
 
 # ---------------------------------------------------------------------- goals
@@ -380,7 +394,10 @@ async def test_bots_notice_fire_and_water() -> None:
     assert use("obj_tinder", "fix_fire") == [("Ana lights the campfire.", "fix_fire")]
     assert use("obj_lantern", "fix_fire") == [("Ana lights a lantern.", None)]
     s.put(s.ana, 5.5, 4.5)
-    assert use("obj_bucket", "fix_spring") == [("Ana fills a bucket with water.", "fix_spring")]
+    filled = [("Ana fills a bucket with water.", "fix_spring")]
+    assert use("obj_bucket", "fix_spring") == filled
+    assert use("obj_bucket", "fix_spring") == filled, "again, though it was full"
+    assert s.senses.look() == []
     s.put(s.ana, 1.5, 3.5)
     s.senses.look()
     s.room.interact(s.ana.id, "fix_fire", "use")
@@ -390,6 +407,26 @@ async def test_bots_notice_fire_and_water() -> None:
     s.clock.advance(BURN_S)
     s.room.fixtures["fix_fire"].burn_down(s.clock.now)
     assert [n.text for n in s.senses.look()] == ["The campfire has burnt down and goes out."]
+
+
+async def test_finding_a_full_bucket_is_not_seeing_it_filled() -> None:
+    s = Home(1, scene=cabin_scene())
+    await s.start()
+    box = s.room.fixtures["fix_chest"]
+    box.status = "open"
+    for obj in s.room.objects.values():
+        if obj.inside == box.id:
+            obj.inside = None
+    bucket = next(iter(s.room.objects.values()))
+    bucket.position, bucket.held_by, bucket.inside = box.entity.position, None, box.id
+    bucket.condition, bucket.fills = "full", 2
+    x, _, z = box.entity.position
+    s.put(s.bot, x, z)
+    s.senses.look()
+    for remember in (lambda: s.senses.look_inside(box.id), lambda: s.senses.hid(bucket.id)):
+        remember()
+        assert s.senses.objects[bucket.id].condition == "full"
+        assert not [n for n in s.senses.look() if "fills" in n.text]
 
 
 def test_bots_guard_what_somebody_has_to_do() -> None:

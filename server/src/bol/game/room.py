@@ -159,6 +159,8 @@ class WorldObject:
     inside: str | None = None
     """The container it lies in."""
     condition: Condition | None = None
+    fills: int = 0
+    """How often it was filled this round: filling a full one again changes nothing else."""
 
     def state(self) -> ObjectState:
         return ObjectState(
@@ -642,6 +644,9 @@ class Room:
         if self.round.check_end([p.id for p in self.humans], self.clock()):
             if self.bots is not None:
                 self.bots.stop()
+            for obj in self.objects.values():
+                if obj.condition == "lit":
+                    obj.condition = None  # a light lasts until the round ends
             self._broadcast(self._round_msg())
             log.info("room %s: round ended (%s)", self.id, self.round.end_reason)
 
@@ -831,6 +836,8 @@ class Room:
             return "cannot_use", None
         role = self._roles.get(held.id)
         outcome, held.condition = fixture.kindle(role, held.condition, player.id, self.clock())
+        if outcome == "filled":
+            held.fills += 1
         if outcome in ("lit", "filled") and self._try_finish(player, fixture.id):
             return "goal_completed", held.id
         return outcome, held.id
